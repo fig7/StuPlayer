@@ -28,8 +28,15 @@ struct CurrentPlayingView : View {
   var body : some View {
     VStack(alignment: .leading) {
       HStack {
-        if(playerSelection.playPosition > 0) {
-          Text(String(format: "Playing: %d/%d", playerSelection.playPosition, playerSelection.playTotal)).frame(width: 142, alignment:.leading)
+        if(trackPlaying()) {
+          // TODO Get rid of all "else not playing views!!)
+          // TODO Hacked colors, fix if poss.
+          let isFocused = (focusState == .CurrentPlayingView)
+          let strokeCol: Color   = isFocused ? Color(red: 0.227, green: 0.412, blue: 0.573) : .gray
+          let strokeOpa: CGFloat = isFocused ? 1.0 : 0.1
+          let strokeWth: CGFloat = isFocused ? 4 : 1
+          Text(String(format: "Playing: %d/%d", playerSelection.playPosition, playerSelection.playTotal))
+            .frame(width: 142, alignment:.leading)
             .onHover(perform: { hovering in
               if(hovering) {
                 model.delayAction() { playingPopover = true }
@@ -41,14 +48,25 @@ struct CurrentPlayingView : View {
 
             sliderPopover = false
             model.seekToSL(newPosition: playerSelection.trackPos)
-          }).frame(width:300, alignment:.leading).disabled(!playerSelection.seekEnabled).focused($focusState, equals: .CurrentPlayingView)
-          // The slider popover has a few hacks to get it in the right place and make sure it is big enough.
-          // Not sure why popovers don't resize properly, that might be Apple's fault.
-            .popover(isPresented: $sliderPopover, attachmentAnchor: .point(UnitPoint(x: 0.935*playerSelection.trackPos + 0.0325, y: 0.2))) { Text("\(playerSelection.sliderPosStr)").font(.headline).monospacedDigit().frame(width: CGFloat(playerSelection.sliderPosStr.count)*textWidth).padding() }
+          }).disabled(!playerSelection.seekEnabled)
+            .frame(minWidth: 230, alignment:.leading)
+            .focusable()
+            .focused($focusState, equals: .CurrentPlayingView)
+            .focusEffectDisabled()
+            .padding(.vertical, 6).padding(.horizontal, 9)
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(strokeCol, lineWidth: strokeWth).opacity(strokeOpa))
 
-          Spacer().frame(width: 15)
+            // The slider popover has a few hacks to get it in the right place and make sure it is big enough.
+            // Not sure why popovers don't resize properly, that might be Apple's fault.
+            .popover(isPresented: $sliderPopover,
+              attachmentAnchor: .point(UnitPoint(x: 0.935*playerSelection.trackPos + 0.0325, y: 0.2))) {
+                Text("\(playerSelection.sliderPosStr)").font(.headline).monospacedDigit()
+                  .frame(width: CGFloat(playerSelection.sliderPosStr.count)*textWidth).padding()
+              }
 
-          Text(playerSelection.trackCountdown ? playerSelection.trackLeftStr : playerSelection.trackPosStr).monospacedDigit().frame(width: 42, alignment: .trailing).padding(.horizontal, 6)
+          Spacer().frame(width: 5)
+
+          Text(playerSelection.trackCountdown ? playerSelection.trackLeftStr : playerSelection.trackPosStr).monospacedDigit().frame(width: 42, alignment: .trailing)
             .onTapGesture { model.toggleTrackCountdown() }
             .onHover(perform: { hovering in
               if(hovering) {
@@ -59,14 +77,17 @@ struct CurrentPlayingView : View {
           Text("Playing: ").frame(width: 142, alignment: .leading)
 
           // Needed to keep the height of the HStack the same
-          Slider(value: $playerSelection.trackPos, in: 0...1).frame(width: 300, alignment: .leading).hidden()
-          Spacer().frame(width: 15).hidden()
+          Slider(value: $playerSelection.trackPos, in: 0...1).frame(minWidth: 230, alignment: .leading).hidden()
+          Spacer().frame(width: 5).hidden()
           Text(playerSelection.trackPosStr).monospacedDigit().frame(width: 42, alignment: .trailing).hidden()
         }
       }
 
       HStack {
-        Text(String(format: "Album playlist: %@", playerSelection.playlist)).frame(minWidth: 120, alignment: .leading).padding(.vertical, 2)
+        VStack(alignment: .leading, spacing: 0) {
+          Text(String(format: "Album playlist:")).padding(.vertical, 2)
+          Text(String(format: "%@", playerSelection.playlist)).padding(.vertical, 2)
+        }
           .onHover(perform: { hovering in
             if(hovering && !playerSelection.playlist.isEmpty) {
               model.delayAction() { playlistPopover = true }
@@ -76,14 +97,20 @@ struct CurrentPlayingView : View {
         Spacer().frame(width: 20)
 
         if playerSelection.trackNum > 0 {
-          Text(String(format: "Track %d/%d: %@", playerSelection.trackNum, playerSelection.numTracks, playerSelection.fileName)).frame(minWidth: 120, alignment: .leading)
+          VStack(alignment: .leading, spacing: 0) {
+            Text(String(format: "Track %d/%d:", playerSelection.trackNum, playerSelection.numTracks)).padding(.vertical, 2)
+            Text(String(format: "%@", playerSelection.fileName)).padding(.vertical, 2)
+          }
             .onHover(perform: { hovering in
               if(hovering) {
                 model.delayAction() { trackPopover = true }
               } else { model.delayCancel(); trackPopover = false } })
             .popover(isPresented: $trackPopover) { Text("\(playerSelection.trackInfo)").font(.headline).padding() }
         } else {
-          Text("Track: ").frame(minWidth: 120, alignment: .leading)
+          VStack(alignment: .leading, spacing: 0) {
+            Text("Track:").padding(.vertical, 2)
+            Text("").padding(.vertical, 2)
+          }
         }
 
         Spacer()
@@ -95,60 +122,63 @@ struct CurrentPlayingView : View {
         Button(action: model.togglePause) {
           switch(playerSelection.playbackState) {
           case .stopped:
-            Text("Pause").frame(width: 50).padding(.horizontal, 10).padding(.vertical, 2)
+            Label("Resume", systemImage: "play.fill").labelStyle(.iconOnly).scaleEffect(1.25)
+              .frame(width: 50, height: 24)
 
           case .playing:
-            Text("Pause").frame(width: 50).padding(.horizontal, 10).padding(.vertical, 2)
+            Label("Pause", systemImage: "pause.fill").labelStyle(.iconOnly).scaleEffect(1.25)
+              .frame(width: 50, height: 24)
 
           case .paused:
-            Text("Resume").frame(width: 50).padding(.horizontal, 10).padding(.vertical, 2)
+            Label("Resume", systemImage: "play.fill").labelStyle(.iconOnly).scaleEffect(1.25)
+              .frame(width: 50, height: 24)
 
           @unknown default:
             Text("??????").frame(width: 50).padding(.horizontal, 10).padding(.vertical, 2)
           }
         }.disabled(playerSelection.playbackState == .stopped)
 
-        Spacer().frame(width: 20)
+        Spacer().frame(width: 16)
 
         Button(action: model.stopAll) {
-          Text(" Stop ").frame(width: 50).padding(.horizontal, 10).padding(.vertical, 2)
+          Label("Stop", systemImage: "stop.fill").labelStyle(.iconOnly).scaleEffect(1.25)
+            .frame(width: 50, height: 24)
         }.disabled(playerSelection.playbackState == .stopped)
 
-        Spacer().frame(width: 20)
+        Spacer().frame(width: 17)
 
         Button(action: model.playPreviousTrack) {
-          Text("Previous").frame(width: 80).padding(.horizontal, 10).padding(.vertical, 2)
+          Label("Previous", systemImage: "chevron.backward").labelStyle(.iconOnly).scaleEffect(1.25)
+            .frame(width: 50, height: 24)
         }.disabled((playerSelection.playbackState == .stopped) || (playerSelection.playPosition == 1))
 
-        Spacer().frame(width: 20)
+        Spacer().frame(width: 16)
 
         Button(action: model.playNextTrack) {
-          Text("Next").frame(width: 80).padding(.horizontal, 10).padding(.vertical, 2)
-        }.disabled(playerSelection.playbackState == .stopped)
+          Label("Next", systemImage: "chevron.forward").labelStyle(.iconOnly).scaleEffect(1.25)
+            .frame(width: 50, height: 24)
+        }.disabled(playerSelection.playbackState == .stopped) // TODO: check for hasNext
 
-        Spacer().frame(width: 20)
+        Spacer().frame(width: 16)
 
         Button(action: model.restartAll) {
-          Text("Restart").frame(width: 80).padding(.horizontal, 10).padding(.vertical, 2)
+          Label("Restart", systemImage: "chevron.backward.2").labelStyle(.iconOnly).scaleEffect(1.25)
+            .frame(width: 50, height: 24)
         }.disabled(playerSelection.playbackState == .stopped)
-
-        if(playerSelection.shuffleTracks) {
-          Spacer().frame(width: 20)
-
-          Button(action: model.reshuffleAll) {
-            Text("Reshuffle").frame(width: 80).padding(.horizontal, 10).padding(.vertical, 2)
-          }.disabled(playerSelection.playbackState == .stopped)
-        }
       }
-    }.onAppear {
-      handleKeyEvents()
+    }
+    .onAppear {
+      // handleKeyEvents()
     }
   }
+
+  // TODO: Have a StuPlayerView base class with model and player selection and functions
+  func trackPlaying() -> Bool { return (playerSelection.playPosition > 0) }
 
   func handleKeyEvents() {
     NSEvent.addLocalMonitorForEvents(matching: .keyDown) { aEvent -> NSEvent? in
       if(focusState != .CurrentPlayingView) { return aEvent }
-      if(lyricsEdit) { return aEvent}
+      if(lyricsEdit) { return aEvent }
 
       let keyCode = Int(aEvent.keyCode)
       switch(keyCode) {

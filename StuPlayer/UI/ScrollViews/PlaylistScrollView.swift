@@ -2,7 +2,7 @@
 //  PlaylistScrollView.swift
 //  StuPlayer
 //
-//  Created by Stuart Fisher on 10/01/2025.
+//  Created by Stuart Fisher on 16/10/2026.
 //
 
 import SwiftUI
@@ -38,7 +38,8 @@ struct PlayingItemView : View {
 
   var body: some View {
     HStack(spacing: 0) {
-      Text("         ").onTapGesture { playerItem ? model.togglePause() : nil}
+      if(playerItem) { Text("         ").onTapGesture { model.togglePause() } }
+      else           { Text("         ") }
       Text(itemText).fontWeight((highlighted || playerItem) ? .semibold : nil).padding(.horizontal, 4)
         .background(highlighted   ? RoundedRectangle(cornerRadius: 5).foregroundColor(.blue.opacity(0.3)) :
                     currentSearch ? RoundedRectangle(cornerRadius: 5).foregroundColor(.orange.opacity(0.8)) :
@@ -93,19 +94,19 @@ struct PlaylistScrollView : View {
           }.frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
         }
       }
-      .onChange(of: playerSelection.playPosition) { newPos in
-        if(newPos == 0) { return }
+      .onChange(of: playerSelection.playPosition) { prev, playPosition in
+        if(playPosition == 0) { return }
 
         playerSelection.prevSel = -1
         playerSelection.currSel = -1
-        scrollViewProxy.scrollTo(newPos-1, anchor: .center)
+        scrollViewProxy.scrollTo(playPosition-1, anchor: .center)
       }
-      .onChange(of: playerSelection.playingScrollTo) { _ in
-        if(playerSelection.playingScrollTo == -1) { return }
+      .onChange(of: playerSelection.playingScrollTo) { prev, playingScrollTo in
+        if(playingScrollTo == -1) { return }
 
-        scrollViewProxy.scrollTo(playerSelection.playingScrollTo, anchor: .center)
-        playerSelection.prevSel = playerSelection.playingScrollTo
-        playerSelection.currSel = playerSelection.playingScrollTo
+        scrollViewProxy.scrollTo(playingScrollTo, anchor: .center)
+        playerSelection.prevSel = playingScrollTo
+        playerSelection.currSel = playingScrollTo
         playerSelection.playingScrollTo = -1
       }
     }

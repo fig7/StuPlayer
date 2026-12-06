@@ -14,14 +14,17 @@ struct ContentView: View {
   @Environment(\.appearsActive) var controlActiveState
 
   let model: PlayerDataModel
+  @ObservedObject var playerSelection: PlayerSelection
   @ObservedObject var skManager: SKManager
   @ObservedObject var lyricsEditor: LyricsEditor
+  @ObservedObject var settingsEditor: SettingsEditor
   @ObservedObject var playerAlert: PlayerAlert
-  @ObservedObject var playerSelection: PlayerSelection
 
   @State private var textWidth        = CGFloat(0.0)
   @State private var textHeight       = CGFloat(0.0)
-  @State private var scrollViewHeight = CGFloat(0.0)
+  @State private var viewHeight       = CGFloat(0.0)
+  @State private var viewHeight2      = CGFloat(0.0)
+
   @FocusState private var viewFocus: ViewFocus?
 
   @State private var plvProduct: Product? = nil
@@ -30,319 +33,110 @@ struct ContentView: View {
 
   var body: some View {
     VStack(alignment: .leading) {
-      HStack {
-        Button(action: model.setRootFolder) {
-          Text("Home folder: ").padding(.horizontal, 10).background() {
-            GeometryReader { proxy in Color.clear.onAppear { textWidth = proxy.size.width / 12.0; textHeight = proxy.size.height } } }.padding(.vertical, 2)
-        }
-
-        Text((playerSelection.rootPath == "/") ? "Not set" : playerSelection.rootPath).padding(.horizontal, 10).padding(.vertical, 2)
-
-        Spacer().frame(width: 10)
-
-        Picker("Format: ", selection: $playerSelection.format) {
-          ForEach(playerSelection.formatList, id: \.self) {
-            Text($0)
-          }
-        }
-        .pickerStyle(.menu)
-        .frame(width: 190)
-
-        Spacer().frame(width: 25)
-
-        Button(action: model.scanFolders) {
-          Text("Rescan").padding(.horizontal, 10).padding(.vertical, 2)
-        }
-
-#if PLAYBACK_TEST
-        Spacer().frame(width: 20)
-
-        Button(action: model.testPlay) {
-          Text("Test").padding(.horizontal, 10).padding(.vertical, 2)
-        }
-#endif
-      }
-
+      FolderControlView(model: model, playerSelection: playerSelection,
+                        settingsEditor: settingsEditor, textWidth: $textWidth, textHeight: $textHeight)
       Spacer().frame(height: 30)
 
-      HStack {
-        HStack {
-          Button(action: model.toggleFilter) {
-            switch(playerSelection.filterMode) {
-            case FilterMode.Artist:
-              Text("Artist").frame(width: 40).padding(.horizontal, 10).padding(.vertical, 2)
-
-            case FilterMode.Album:
-              Text("Album").frame(width: 40).padding(.horizontal, 10).padding(.vertical, 2)
-
-            case FilterMode.Track:
-              Text("Track").frame(width: 40).padding(.horizontal, 10).padding(.vertical, 2)
-            }
-          }
-
-          Spacer().frame(width: 10)
-
-          TextField("Filter", text: $playerSelection.filterString).frame(width: 120)
-            .autocorrectionDisabled(/*@START_MENU_TOKEN@*/true/*@END_MENU_TOKEN@*/)
-            .textSelection(.disabled)
-            .textFieldStyle(.roundedBorder)
-            .focused($viewFocus, equals: .BrowserScrollView)
-
-          Button(action: { playerSelection.clearFilter(resetMode: false) }) {
-            Text("✖")
-          }
-
-          Spacer().frame(width: 30)
-
-          Button(action: model.toggleShuffle) {
-            switch(playerSelection.shuffleTracks) {
-            case false:
-              Text("Order: from m3u").frame(width: 110).padding(.horizontal, 10).padding(.vertical, 2)
-            case true:
-              Text("Order: random").frame(width: 110).padding(.horizontal, 10).padding(.vertical, 2)
-            }
-          }
-
-          Spacer().frame(width: 20)
-
-          Button(action: model.toggleRepeat) {
-            switch(playerSelection.repeatTracks) {
-            case RepeatState.None:
-              Text("Repeat: none").frame(width: 90).padding(.horizontal, 10).padding(.vertical, 2)
-
-            case RepeatState.Track:
-              Text("Repeat: track").frame(width: 90).padding(.horizontal, 10).padding(.vertical, 2)
-
-            case RepeatState.All:
-              Text("Repeat: all").frame(width: 90).padding(.horizontal, 10).padding(.vertical, 2)
-            }
-          }
-
-          Spacer().frame(width: 20)
-
-          Button(action: model.playAll) {
-            Text("Play all").frame(width: 50).padding(.horizontal, 10).padding(.vertical, 2)
-          }
-        }.frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
-
-        if(skManager.plViewPurchased) {
-          HStack {
-            Text("Track:").padding(.horizontal, 10).padding(.vertical, 2).foregroundStyle((playerSelection.playPosition > 0) ? .black : .gray)
-
-            Spacer().frame(width: 10)
-
-            TextField("Search", text: $playerSelection.searchString).frame(width: 120)
-              .autocorrectionDisabled(/*@START_MENU_TOKEN@*/true/*@END_MENU_TOKEN@*/)
-              .textSelection(.disabled)
-              .textFieldStyle(.roundedBorder)
-              .focused($viewFocus, equals: .PlaylistScrollView)
-
-            Button(action: { _ = playerSelection.searchPrev() }) {
-              Text("▲")
-            }.disabled(!playerSelection.searchUpAllowed)
-
-            Button(action: { _ = playerSelection.searchNext() }) {
-              Text("▼")
-            }.disabled(!playerSelection.searchDownAllowed)
-
-            Button(action: playerSelection.clearSearch) {
-              Text("✖")
-            }
-          }.frame(minWidth: 150, maxWidth: .infinity, alignment: .leading).disabled(playerSelection.playPosition == 0)
-        }
+      if(!playlistViewPurchased()) {
+        PlayerControlView(model: model, playerSelection: playerSelection)
+        Spacer().frame(height: 20)
       }
-
-      Spacer().frame(height: 20)
 
       VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: 15) {
           let browserFocus = (viewFocus == .BrowserScrollView)
           let highlighted  = (browserFocus && controlActiveState)
-
-          VStack(alignment: .leading) {
-            HStack {
-              Text("      ").font(.title2)
-                .background(Image(systemName: "house.fill").resizable().aspectRatio(contentMode: .fit), alignment: .leading)
-                .onTapGesture { model.clearAlbumAndArtist() } // TODO: Or search icon
-
-              if(!playerSelection.canClearAlbum() && !playerSelection.canClearArtist()) {
-                Text("Home") // TODO: Or Search
-                  .lineLimit(1)
-                  .font(.headline)
-              }
-
-              if(playerSelection.filterString.isEmpty || (playerSelection.filterMode == .Artist)) {
-                HStack() {
-                  Text(playerSelection.artist)
-                    .lineLimit(1)
-                    .font(.headline)
-                    .onTapGesture() { model.artistClicked() }
-
-                  if(!playerSelection.artist.isEmpty) {
-                    Text("/").font(.headline)
-
-                    if(playerSelection.filterString.isEmpty || (playerSelection.filterMode != .Track)) {
-                      Text(playerSelection.album)
-                        .lineLimit(1)
-                        .font(.headline)
-                    } else {
-                      Text(playerSelection.album)
-                        .lineLimit(1)
-                        .foregroundStyle(.gray)
-                    }
+          let strokeCol: Color     = highlighted ? .blue : .gray
+          let strokeWidth: CGFloat = highlighted ? 5 : 2
+          BrowserView(model: model, playerSelection: playerSelection, viewFocus: $viewFocus, textHeight: textHeight)
+            .background() {
+              GeometryReader { proxy in
+                Color.clear
+                  .onAppear {
+                    viewHeight = proxy.size.height
                   }
-                }
-              } else if(playerSelection.filterMode != .Artist) {
-                HStack() {
-                  Text(playerSelection.artist)
-                    .lineLimit(1)
-                    .font(.headline)
-                    .foregroundStyle(.gray)
-
-                  if(!playerSelection.artist.isEmpty) {
-                    Text("/").font(.headline)
-
-                    if(playerSelection.filterString.isEmpty || (playerSelection.filterMode != .Track)) {
-                      Text(playerSelection.album)
-                        .lineLimit(1)
-                        .font(.headline)
-                    } else {
-                      Text(playerSelection.album)
-                        .lineLimit(1)
-                        .foregroundStyle(.gray)
-                    }
+                  .onChange(of: proxy.size.height) { prev, height in
+                    viewHeight = height
                   }
-                }
               }
             }
-
-            Spacer().frame(height: 10)
-
-            HStack(alignment: .top,  spacing: 0) {
-              Text("         ")
-
-              BrowserScrollView(model: model, playerSelection: playerSelection, hasFocus: browserFocus, textHeight: textHeight, viewHeight: scrollViewHeight)
-                .frame(minWidth: 172, maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
-                .background() {
-                  GeometryReader { proxy in
-                    Color.clear
-                      .onAppear {
-                        scrollViewHeight = proxy.size.height
-                      }
-                      .onChange(of: proxy.size.height) { newValue in
-                        scrollViewHeight = newValue
-                      }
-                  }
-                }
-                .onChange(of: trackPlaying() ) { trackPlaying in
-                  viewFocus = (trackPlaying) ? .CurrentPlayingView : .BrowserScrollView
-                }
-            }
-          }
-            .padding(7)
+            .padding(10)
             .contentShape(Rectangle())
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(highlighted ? .blue : .gray, lineWidth: highlighted ? 5 : 2).opacity(0.6))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(strokeCol, lineWidth: strokeWidth).opacity(0.6))
             .onTapGesture() { viewFocus = .BrowserScrollView }
-
-          if(!trackPlaying() || !skManager.plViewPurchased) {
-            let plViewDismissed = playerSelection.dismissedViews.plView || !skManager.canMakePayments
-            if(!plViewDismissed && !skManager.plViewPurchased) {
-              VStack() {
-                VStack() {
-                  Text("Playlist View").font(.headline)
-                  Spacer().frame(height: 5)
-
-                  Text("The playlist view displays a list of the currently queued tracks. You can use it to see the tracks that have been played and which tracks will be playing next. You can also use it to select another track from the playlist (without changing the playlist).")
-                }.padding(.horizontal, 12)
-
-                Spacer().frame(height: 25)
-
-                HStack(spacing: 30) {
-                  Button(action: purchasePLV) { (plvProduct == nil) ? Text("Purchase") : Text("Purchase " + plvProduct!.displayPrice) }
-                    .disabled(plvProduct == nil)
-                    .onChange(of: skManager.spProducts) { _ in
-                      Task { plvProduct = skManager.productFromID(plvProductID) }
-                    }
-
-                  Button(action: skManager.openInAppHelp)  { Text("More information") }
-                  Button(action: model.dismissPLVPurchase) { Text("Dismiss") }
-                }
-              }.frame(minWidth: 342, maxWidth: .infinity, minHeight: scrollViewHeight).padding(.horizontal, 7)
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.gray, lineWidth: 5).opacity(0.6))
-            } else {
-              Spacer().frame(minWidth: 342, maxWidth: .infinity).padding(7)
+            .onChange(of: trackPlaying() ) { prev, trackPlaying in
+              if(!trackPlaying) { viewFocus = .BrowserScrollView }
             }
+
+          let plViewDismissed = playerSelection.dismissedViews.plView || !skManager.canMakePayments
+          if(!plViewDismissed && !playlistViewPurchased()) {
+            PlaylistPayView(model: model, skManager: skManager, plvProduct: $plvProduct)
+              .frame(minWidth: 172, maxWidth: .infinity)
+              .frame(height: viewHeight)
+              .padding(10)
+              .contentShape(Rectangle())
+              .overlay(RoundedRectangle(cornerRadius: 8).stroke(.gray, lineWidth: 5).opacity(0.6))
           }
 
-          if(playlistViewAvailable()) {
-            let playingFocus = (viewFocus == .PlaylistScrollView)
+          if(playlistViewPurchased()) {
+            let playingFocus = (viewFocus == .PlaylistView)
             let highlighted  = (playingFocus && controlActiveState)
-
-            PlaylistScrollView(model: model, playerSelection: playerSelection, hasFocus: playingFocus, textHeight: textHeight, viewHeight: scrollViewHeight)
-              .frame(minWidth: 172, maxWidth: .infinity, minHeight: 120).padding(7)
+            let strokeCol: Color     = highlighted ? .blue : .gray
+            let strokeWidth: CGFloat = highlighted ? 5 : 2
+            PlaylistView(model: model, playerSelection: playerSelection,
+                         viewFocus: $viewFocus, textHeight: textHeight, viewHeight: viewHeight)
+              .frame(minWidth: 172, maxWidth: .infinity)
+              .frame(height: viewHeight)
+              .padding(10)
               .contentShape(Rectangle())
-              .overlay(RoundedRectangle(cornerRadius: 8).stroke(highlighted ? .blue : .gray, lineWidth: highlighted ? 5 : 2).opacity(0.6))
-              .onTapGesture() { viewFocus = .PlaylistScrollView }
+              .overlay(RoundedRectangle(cornerRadius: 8).stroke(strokeCol, lineWidth: strokeWidth).opacity(0.6))
+              .onTapGesture() { if (trackPlaying()) { viewFocus = .PlaylistView } }
           }
         }
 
         Spacer().frame(height: 20)
 
-        if(!trackPlaying() || !skManager.lViewPurchased) {
-          let lViewDismissed = playerSelection.dismissedViews.lView || !skManager.canMakePayments
-          if(!lViewDismissed && !skManager.lViewPurchased) {
-            VStack() {
-              VStack() {
-                Text("Lyrics View").font(.headline)
-                Spacer().frame(height: 5)
-
-                Text("The lyrics view displays information about the current track and the lyrics for the track (if available). Lyrics can be added manually or downloaded from lyrics.ovh. In both cases, timestamps for each line can be added afterwards (although currently this has to be done manually).")
-              }.frame(width: 632)
-
-              Spacer().frame(height: 25)
-
-              HStack(spacing: 30) {
-                Button(action: purchaseLV) { (lvProduct == nil) ? Text("Purchase") : Text("Purchase " + lvProduct!.displayPrice) }
-                  .disabled(lvProduct == nil)
-                  .onChange(of: skManager.spProducts) { _ in
-                    Task { lvProduct = skManager.productFromID(lvProductID) }
-                  }
-
-                Button(action: skManager.openInAppHelp) { Text("More information") }
-                Button(action: model.dismissLVPurchase) { Text("Dismiss") }
-              }
-            }.frame(minWidth: 632, maxWidth: .infinity, minHeight: 136).padding(.horizontal, 7)
-              .overlay(RoundedRectangle(cornerRadius: 8).stroke(.gray, lineWidth: 5).opacity(0.6))
-          }
+        let lViewDismissed = playerSelection.dismissedViews.lView || !skManager.canMakePayments
+        if(!lViewDismissed && !skManager.lViewPurchased) {
+          LyricsPayView(model: model, skManager: skManager, lvProduct: $lvProduct)
+            .frame(minWidth: 632, maxWidth: .infinity, minHeight: 136).padding(.horizontal, 7)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.gray, lineWidth: 5).opacity(0.6))
         }
 
-        if(lyricsViewAvailable()) {
+        if(lyricsViewPurchased()) {
           Spacer().frame(height: 15)
 
           VStack(alignment: .leading, spacing: 20) {
-            HStack {
-              LyricsLeftButtons(model: model, lyricsEditor: lyricsEditor, playerSelection: playerSelection, focusState: $viewFocus)
-              LyricsRightButtons(model: model, lyricsEditor: lyricsEditor, playerSelection: playerSelection, focusState: $viewFocus)
+            HStack(spacing: 20) {
+              LyricsLeftButtons(model: model, playerSelection: playerSelection,
+                                focusState: $viewFocus, lyricsEditor: lyricsEditor)
+              LyricsRightButtons(model: model,playerSelection: playerSelection,
+                                 focusState: $viewFocus, lyricsEditor: lyricsEditor)
             }
 
             HStack(spacing: 15) {
               let lyricsInfoFocus = (viewFocus == .LyricsInfoView)
               let liHighlighted   = (lyricsInfoFocus && controlActiveState)
-
-              LyricsInfoView(model: model, playerSelection: playerSelection, hasFocus: lyricsInfoFocus, textHeight: textHeight, viewHeight: scrollViewHeight)
+              let liStrkCol: Color     = liHighlighted ? .blue : .gray
+              let liStrkWidth: CGFloat = liHighlighted ? 5 : 2
+              LyricsInfoView(model: model, playerSelection: playerSelection,
+                             hasFocus: lyricsInfoFocus, textHeight: textHeight, viewHeight: viewHeight)
                 .frame(minWidth: 172, maxWidth: .infinity, minHeight: 130).padding(7)
                 .contentShape(Rectangle())
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(liHighlighted ? .blue : .gray, lineWidth: liHighlighted ? 5 : 2).opacity(0.6))
-                .onTapGesture() { viewFocus = .LyricsInfoView }
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(liStrkCol, lineWidth: liStrkWidth).opacity(0.6))
+                .onTapGesture() { if (trackPlaying()) { viewFocus = .LyricsInfoView } }
 
               let lyricsFocus  = (viewFocus == .LyricsScrollView)
               let lHighlighted = (lyricsFocus && controlActiveState)
-              LyricsScrollView(model: model, playerSelection: playerSelection, lyricsEditor: lyricsEditor, hasFocus: lyricsFocus, textHeight: textHeight, viewHeight: scrollViewHeight)
+              let lStrkCol: Color     = lHighlighted ? .blue : .gray
+              let lStrkWidth: CGFloat = lHighlighted ? 5 : 2
+              LyricsScrollView(model: model, playerSelection: playerSelection, lyricsEditor: lyricsEditor,
+                               hasFocus: lyricsFocus, textHeight: textHeight, viewHeight: viewHeight)
                 .frame(minWidth: 172, maxWidth: .infinity, minHeight: 130)
                 .padding(7)
                 .contentShape(Rectangle())
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(lHighlighted ? .blue : .gray, lineWidth: lHighlighted ? 5 : 2).opacity(0.6))
-                .onTapGesture() { viewFocus = .LyricsScrollView }
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(lStrkCol, lineWidth: lStrkWidth).opacity(0.6))
+                .onTapGesture() { if (trackPlaying()) { viewFocus = .LyricsScrollView } }
             }
           }
         }
@@ -351,59 +145,57 @@ struct ContentView: View {
 
         HStack(spacing: 15) {
           if(trackPlaying()) {
-            let highlighted = (viewFocus == .CurrentPlayingView) && controlActiveState
-            CurrentPlayingView(model: model, playerSelection: playerSelection, focusState: $viewFocus, textWidth: textWidth, tViewPurchased: skManager.tViewPurchased, lyricsEdit: $lyricsEditor.lyricsEdit)
+            let currentFocus = (viewFocus == .CurrentPlayingView)
+            let highlighted  =  (currentFocus && controlActiveState)
+            let strokeCol: Color     = highlighted ? .blue : .gray
+            let strokeWidth: CGFloat = highlighted ? 5 : 2
+            CurrentPlayingView(model: model, playerSelection: playerSelection,
+                               focusState: $viewFocus, textWidth: textWidth, tViewPurchased: skManager.tViewPurchased,
+                               lyricsEdit: $lyricsEditor.lyricsEdit)
               .padding(10)
               .contentShape(Rectangle())
-              .background(RoundedRectangle(cornerRadius: 8).stroke(highlighted ? .blue : .gray, lineWidth: highlighted ? 5 : 2).opacity(0.6))
+              .background(RoundedRectangle(cornerRadius: 8).stroke(strokeCol, lineWidth: strokeWidth).opacity(0.6))
               .onTapGesture() { viewFocus = .CurrentPlayingView }
           } else {
             NothingPlayingView(model: model, playerSelection: playerSelection)
-              .padding(10)
-          }
-
-          if(!trackPlaying() || !skManager.tViewPurchased) {
-            let tViewDismissed = playerSelection.dismissedViews.tView || !skManager.canMakePayments
-            if(!tViewDismissed && !skManager.tViewPurchased) {
-              // TODO: Refactor me and fix layout
-              VStack() {
-                VStack() {
-                  Text("Tools View").font(.headline)
-                  Spacer().frame(height: 5)
-
-                  Text("The tools view provides tools for adjusting playback. Currently, it is possible to adjust the playback rate and loop part of a track. More tools may be added in future versions.")
-                }.padding(.horizontal, 30)
-
-                Spacer().frame(height: 15)
-
-                HStack(spacing: 30) {
-                  Button(action: purchaseTV) { (tvProduct == nil) ? Text("Purchase") : Text("Purchase " + tvProduct!.displayPrice) }
-                    .disabled(tvProduct == nil)
-                    .onChange(of: skManager.spProducts) { _ in
-                      Task { tvProduct = skManager.productFromID(tvProductID) }
+              .background() {
+                GeometryReader { proxy in
+                  Color.clear
+                    .onAppear {
+                      viewHeight2 = proxy.size.height
                     }
-
-                  Button(action: skManager.openInAppHelp) { Text("More information") }
-                  Button(action: model.dismissTVPurchase) { Text("Dismiss") }
+                    .onChange(of: proxy.size.height) { prev, height in
+                      viewHeight2 = height
+                    }
                 }
               }
-                .frame(maxWidth: .infinity)
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.gray, lineWidth: 5).opacity(0.6))
-            }
+              .padding(10)
+              .overlay(RoundedRectangle(cornerRadius: 8).stroke(.gray, lineWidth: 2).opacity(0.6))
           }
 
-          if(toolsViewAvailable()) {
-            // TODO: Do refactor other views, too.
-            let highlighted = (viewFocus == .ToolsView) && controlActiveState
-            ToolsView(model: model, playerSelection: playerSelection, focusState: $viewFocus, lyricsEdit: $lyricsEditor.lyricsEdit)
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 22)
+          let tViewDismissed = playerSelection.dismissedViews.tView || !skManager.canMakePayments
+          if(!tViewDismissed && !skManager.tViewPurchased) {
+            ToolsPayView(model: model, skManager: skManager, tvProduct: $tvProduct)
+              .frame(minWidth: 172, maxWidth: .infinity)
+              .frame(height: viewHeight2)
+              .padding(10)
               .contentShape(Rectangle())
-              .overlay(RoundedRectangle(cornerRadius: 8).stroke(highlighted ? .blue : .gray, lineWidth: highlighted ? 5 : 2).opacity(0.6))
-              .onTapGesture() { viewFocus = .ToolsView }
+              .overlay(RoundedRectangle(cornerRadius: 8).stroke(.gray, lineWidth: 5).opacity(0.6))
+          }
 
-          } else {
-            Spacer().frame(maxWidth: .infinity).padding(7)
+          if(toolsViewPurchased()) {
+            let currentFocus = (viewFocus == .ToolsView)
+            let highlighted  =  (currentFocus && controlActiveState)
+            let strokeCol: Color     = highlighted ? .blue : .gray
+            let strokeWidth: CGFloat = highlighted ? 5 : 2
+            ToolsView(model: model, playerSelection: playerSelection,
+                      focusState: $viewFocus, lyricsEdit: $lyricsEditor.lyricsEdit)
+              .frame(height: viewHeight2)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(10)
+              .contentShape(Rectangle())
+              .overlay(RoundedRectangle(cornerRadius: 8).stroke(strokeCol, lineWidth: strokeWidth).opacity(0.6))
+              .onTapGesture() { if(trackPlaying()) { viewFocus = .ToolsView } }
           }
         }
 
@@ -411,36 +203,15 @@ struct ContentView: View {
       }
     }
     .padding()
-    .frame(minWidth:  200, maxWidth: .infinity, minHeight: 200, maxHeight: .infinity, alignment: .topLeading)
-    .onAppear {
-      viewFocus = .BrowserScrollView
+    .frame(minWidth: 960, maxWidth: .infinity, minHeight: 460, maxHeight: .infinity, alignment: .topLeading)
+    .onAppear() {
       handleKeyEvents()
     }
+    // .onChange(of: playerSelection.viewFocus, { old, new in viewFocus = new } )
     .alert(playerAlert.alertMessage, isPresented: $playerAlert.alertTriggered) { }
-    .alert("Thank you for purchasing a StuPlayer component! If you change your mind, you can request a refund from the Purchases menu.", isPresented: $skManager.purchaseMade) { }
+    .alert("Thank you for purchasing! If you change your mind, you can request a refund from the Purchases menu.",
+           isPresented: $skManager.purchaseMade) { }
   }
-
-  func purchaseProduct(_ product: Product?) {
-    guard let product else { print("Error product is nil"); return }
-
-    Task {
-      let displayName = product.displayName
-
-      do {
-        let transaction = try await skManager.purchaseProduct(product)
-        if(transaction == nil) { print("Purchase of " + displayName + ": no result (transaction cancelled?)"); return }
-
-        print(displayName + " purchased: " + (transaction?.debugDescription ?? "No debug info"))
-      } catch {
-        print("Error making purchase of " + displayName + ": " + error.localizedDescription)
-        return
-      }
-    }
-  }
-
-  func purchasePLV() { purchaseProduct(skManager.productFromID(plvProductID)) }
-  func purchaseLV()  { purchaseProduct(skManager.productFromID(lvProductID)) }
-  func purchaseTV()  { purchaseProduct(skManager.productFromID(tvProductID)) }
 
   func trackPlaying() -> Bool { return (playerSelection.playPosition > 0) }
   func playlistViewPurchased() -> Bool { return skManager.plViewPurchased }
@@ -452,25 +223,25 @@ struct ContentView: View {
   func toolsViewPurchased() -> Bool { return skManager.tViewPurchased }
   func toolsViewAvailable() -> Bool { return trackPlaying() && toolsViewPurchased() }
 
-  func prevFocusView(_ currentView: ViewFocus) -> ViewFocus {
+  /* func prevFocusView(_ currentView: ViewFocus) -> ViewFocus {
     switch(currentView) {
     case .BrowserScrollView:
       if(!trackPlaying())      { return .BrowserScrollView }
       if(toolsViewPurchased()) { return .ToolsView }
       return .CurrentPlayingView
 
-    case .PlaylistScrollView:
+    case .PlaylistView:
       return .BrowserScrollView
 
     case .LyricsInfoView:
-      return (playlistViewPurchased()) ? .PlaylistScrollView : .BrowserScrollView
+      return (playlistViewPurchased()) ? .PlaylistView : .BrowserScrollView
 
     case .LyricsScrollView:
       return .LyricsInfoView
 
     case .CurrentPlayingView:
       if(lyricsViewPurchased())   { return .LyricsScrollView }
-      if(playlistViewPurchased()) { return .PlaylistScrollView }
+      if(playlistViewPurchased()) { return .PlaylistView }
       return .BrowserScrollView
 
     case .ToolsView:
@@ -482,11 +253,11 @@ struct ContentView: View {
     switch(currentView) {
     case .BrowserScrollView:
       if(!trackPlaying())         { return .BrowserScrollView }
-      if(playlistViewPurchased()) { return .PlaylistScrollView }
+      if(playlistViewPurchased()) { return .PlaylistView }
       if(lyricsViewPurchased())   { return .LyricsInfoView }
       return .CurrentPlayingView
 
-    case .PlaylistScrollView:
+    case .PlaylistView:
       if(lyricsViewPurchased())   { return .LyricsInfoView }
       return .CurrentPlayingView
 
@@ -502,10 +273,12 @@ struct ContentView: View {
     case .ToolsView:
       return .BrowserScrollView
     }
-  }
+  } */
 
   func handleKeyEvents() {
-    NSEvent.addLocalMonitorForEvents(matching: .keyDown) { aEvent -> NSEvent? in
+    print("Handle key events!!!!!")
+    NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
+      aEvent -> NSEvent? in
       let keyCode = Int(aEvent.keyCode)
       if(keyCode == kVK_ANSI_KeypadEnter) {
         model.togglePause()
@@ -541,16 +314,22 @@ struct ContentView: View {
             return nil
           }
 
-          // Then filter
-          if(!playerSelection.filterString.isEmpty) {
-            playerSelection.clearFilter(resetMode: false)
+          // Then genre
+          if(playerSelection.canClearGenre()) {
+            model.clearGenre()
             return nil
           }
 
-          // Finally, clear the selection
-          playerSelection.browserScrollPos = -1
+          // Then selection
+          if(playerSelection.browserScrollPos != -1) {
+            playerSelection.browserScrollPos = -1
+            return nil
+          }
+
+          // Finally, filter
+          playerSelection.clearFilter(resetMode: false)
           return nil
-        } else if(viewFocus == .PlaylistScrollView) {
+        } else if(viewFocus == .PlaylistView) {
           // Clear popup first
           model.delayCancel()
           if(playerSelection.playingPopover != -1) {
@@ -593,7 +372,7 @@ struct ContentView: View {
           } else if(playerSelection.browserScrollPos < 0) { return nil }
 
           model.browserItemSelected(itemIndex: itemIndex, itemText: playerSelection.browserItems[itemIndex])
-        } else if(viewFocus == .PlaylistScrollView) {
+        } else if(viewFocus == .PlaylistView) {
           let itemIndex = playerSelection.playingScrollPos
           if(itemIndex < 0) {
             playerSelection.playingScrollPos = 0
@@ -637,7 +416,7 @@ struct ContentView: View {
       case kVK_ANSI_Grave:
         if((viewFocus == .BrowserScrollView)) {
           model.toggleBrowserPopup()
-        } else if(viewFocus == .PlaylistScrollView) {
+        } else if(viewFocus == .PlaylistView) {
           model.togglePlayingPopup()
         } else if(viewFocus == .LyricsInfoView) {
           model.toggleLyricsInfoPopup()
@@ -649,7 +428,12 @@ struct ContentView: View {
         break
       }
 
-      guard let specialKey = aEvent.specialKey else { return aEvent }
+      /* Remove and put key handling back in, but
+      do it explicitly when focus changes maybe (and always work based upon the playerSelection.viewFocus).
+      Do not use self (only model and playerSelection) */
+      /* But still why multiple calls? Need to avoid setting up multiple times, although that's not terrible */
+      return aEvent
+      /* guard let specialKey = aEvent.specialKey else { return aEvent }
       var nextViewFocus: ViewFocus
       switch(specialKey) {
       case .backTab:
@@ -657,19 +441,19 @@ struct ContentView: View {
         nextViewFocus = prevFocusView(viewFocus)
 
       case .tab:
-        guard let viewFocus else { return nil }
-        nextViewFocus = nextFocusView(viewFocus)
+        // guard let viewFocus else { return nil }
+        nextViewFocus = nextFocusView(playerSelection.viewFocus)
 
       default:
         return aEvent
       }
 
-      if(nextViewFocus != viewFocus) {
-        switch(viewFocus) {
+      if(nextViewFocus != playerSelection.viewFocus) {
+        switch(playerSelection.viewFocus) {
         case .BrowserScrollView:
           playerSelection.browserPopover = -1
 
-        case .PlaylistScrollView:
+        case .PlaylistView:
           playerSelection.playingPopover = -1
 
         case .LyricsInfoView:
@@ -679,10 +463,10 @@ struct ContentView: View {
           break
         }
 
-        self.viewFocus = nextViewFocus
+        playerSelection.viewFocus = nextViewFocus
       }
 
-      return nil
+      return nil */
     }
   }
 }

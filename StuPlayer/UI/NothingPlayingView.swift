@@ -17,17 +17,24 @@ struct NothingPlayingView : View {
         Text("Playing: ").frame(width: 142, alignment: .leading)
 
         // Needed to keep the height of the HStack the same
-        Slider(value: $playerSelection.trackPos, in: 0...1).frame(width: 300, alignment: .leading).hidden()
+        Slider(value: $playerSelection.trackPos, in: 0...1).frame(width: 230, alignment: .leading)
+          .padding(.vertical, 6).padding(.horizontal, 9).hidden()
         Spacer().frame(width: 15).hidden()
         Text(playerSelection.trackPosStr).monospacedDigit().frame(width: 42, alignment: .trailing).hidden()
       }
 
       HStack {
-        Text("Album playlist: ").frame(minWidth: 120, alignment: .leading).padding(.vertical, 2)
+        VStack(alignment: .leading, spacing: 0) {
+          Text("Album playlist:").padding(.vertical, 2)
+          Text(" ").padding(.vertical, 2)
+        }
 
         Spacer().frame(width: 20)
 
-        Text("Track: ").frame(minWidth: 120, alignment: .leading)
+        VStack(alignment: .leading, spacing: 0) {
+          Text("Track:").padding(.vertical, 2)
+          Text(" ").padding(.vertical, 2)
+        }
 
         Spacer()
       }
@@ -35,53 +42,52 @@ struct NothingPlayingView : View {
       Spacer().frame(height: 15)
 
       HStack {
-        Button(action: model.togglePause) {
+        Button(action: model.playAll) {
           switch(playerSelection.playbackState) {
           case .stopped:
-            Text("Pause").frame(width: 50).padding(.horizontal, 10).padding(.vertical, 2)
+            Label("Resume", systemImage: "play.fill").labelStyle(.iconOnly).scaleEffect(1.25)
+              .frame(width: 50, height: 24)
 
           case .playing:
-            Text("Pause").frame(width: 50).padding(.horizontal, 10).padding(.vertical, 2)
+            Label("Pause", systemImage: "pause.fill").labelStyle(.iconOnly).scaleEffect(1.25)
+              .frame(width: 50, height: 24)
 
           case .paused:
-            Text("Resume").frame(width: 50).padding(.horizontal, 10).padding(.vertical, 2)
+            Label("Resume", systemImage: "play.fill").labelStyle(.iconOnly).scaleEffect(1.25)
+              .frame(width: 50, height: 24)
 
           @unknown default:
             Text("??????").frame(width: 50).padding(.horizontal, 10).padding(.vertical, 2)
           }
-        }.disabled(true)
+        }.disabled(playerSelection.playbackState != .stopped)
 
-        Spacer().frame(width: 20)
+        Spacer().frame(width: 16)
 
         Button(action: model.stopAll) {
-          Text(" Stop ").frame(width: 50).padding(.horizontal, 10).padding(.vertical, 2)
+          Label("Stop", systemImage: "stop.fill").labelStyle(.iconOnly).scaleEffect(1.25)
+            .frame(width: 50, height: 24)
         }.disabled(true)
 
-        Spacer().frame(width: 20)
+        Spacer().frame(width: 17)
 
         Button(action: model.playPreviousTrack) {
-          Text("Previous").frame(width: 80).padding(.horizontal, 10).padding(.vertical, 2)
+          Label("Previous", systemImage: "chevron.backward").labelStyle(.iconOnly).scaleEffect(1.25)
+            .frame(width: 50, height: 24)
         }.disabled(true)
 
-        Spacer().frame(width: 20)
+        Spacer().frame(width: 16)
 
         Button(action: model.playNextTrack) {
-          Text("Next").frame(width: 80).padding(.horizontal, 10).padding(.vertical, 2)
+          Label("Next", systemImage: "chevron.forward").labelStyle(.iconOnly).scaleEffect(1.25)
+            .frame(width: 50, height: 24)
         }.disabled(true)
 
-        Spacer().frame(width: 20)
+        Spacer().frame(width: 16)
 
         Button(action: model.restartAll) {
-          Text("Restart").frame(width: 80).padding(.horizontal, 10).padding(.vertical, 2)
+          Label("Restart", systemImage: "chevron.backward.2").labelStyle(.iconOnly).scaleEffect(1.25)
+            .frame(width: 50, height: 24)
         }.disabled(true)
-
-        if(playerSelection.shuffleTracks) {
-          Spacer().frame(width: 20)
-
-          Button(action: model.reshuffleAll) {
-            Text("Reshuffle").frame(width: 80).padding(.horizontal, 10).padding(.vertical, 2)
-          }.disabled(true)
-        }
       }
     }
   }

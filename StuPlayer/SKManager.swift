@@ -16,6 +16,7 @@ let tvProductID  = "com.fig7.sptv"
 
 enum StoreError: Error { case failedVerification }
 
+@MainActor
 class SKManager : ObservableObject {
   @Published var spProducts : [Product] = []
   @Published var purchasedProducts: [Product] = []
@@ -29,7 +30,7 @@ class SKManager : ObservableObject {
   @Published var inAppHelpTriggered = false
 
   private let productDict : [String : String]
-  private var updateListenerTask: Task<Void, Error>? = nil
+  private var updateListenerTask: Task<Void, Never>? = nil
 
   init() {
     canMakePayments = AppStore.canMakePayments
@@ -70,7 +71,7 @@ class SKManager : ObservableObject {
     updateListenerTask?.cancel()
   }
 
-  @MainActor func requestProducts() async {
+  func requestProducts() async {
     if(productDict.count == 0) {
       let logger = Logger()
       logger.error("Cannot request products, productDict is empty")
@@ -102,24 +103,51 @@ class SKManager : ObservableObject {
     }
   }
 
-  @MainActor func updateCustomerProductStatus(intializing: Bool = false) async {
-    var purchasedProducts: [Product] = []
+  func updateCustomerProductStatus(intializing: Bool = false) async {
+    var entitledIDs = Set<String>()
     for await result in Transaction.currentEntitlements {
       do {
         let transaction = try checkVerified(result)
-        if let product = spProducts.first(where: { $0.id == transaction.productID }) { purchasedProducts.append(product) }
+        entitledIDs.insert(transaction.productID)
       } catch {
         let logger = Logger()
         logger.error("Product failed validation, product ID: \(result.unsafePayloadValue.id)")
       }
     }
 
-    let productPurchased = !intializing && (purchasedProducts.count > self.purchasedProducts.count)
-    self.purchasedProducts = purchasedProducts
+    // Ensure we have Product objects for all entitled IDs
+    let knownIDs = Set(spProducts.map(\.id))
+    let missingIDs = entitledIDs.subtracting(knownIDs)
 
-    self.plViewPurchased = self.isPurchased(plvProductID)
-    self.lViewPurchased  = self.isPurchased(lvProductID)
-    self.tViewPurchased  = self.isPurchased(tvProductID)
+    if(!missingIDs.isEmpty) {
+      do {
+        let fetched = try await Product.products(for: missingIDs)
+
+        // Merge fetched products into spProducts without duplicates
+        let fetchedIDs = Set(fetched.map(\.id))
+        let existingWithoutFetched = spProducts.filter { !fetchedIDs.contains($0.id) }
+        spProducts = existingWithoutFetched + fetched
+      } catch {
+        let logger = Logger()
+        logger.error("Failed to fetch missing products for entitlements: \(error.localizedDescription)")
+      }
+    }
+
+    let previousIDs      = Set(self.purchasedProducts.map(\.id))
+    let currentProducts  = spProducts.filter { entitledIDs.contains($0.id) }
+    let currentIDs       = Set(currentProducts.map(\.id))
+    let newlyPurchased   = currentIDs.subtracting(previousIDs)
+    let productPurchased = !intializing && !newlyPurchased.isEmpty
+
+    // This stuff just doesn't work.
+    // Hours I've spent trying to make it work.
+    // Something's wrong in XCode's payment simualator,
+    // or some permission is missing or something bizarre.
+    // Maybe Claude is the last chance hotel, if you decide to pay for it
+    self.purchasedProducts = currentProducts
+    self.plViewPurchased = entitledIDs.contains(plvProductID)
+    self.lViewPurchased  = entitledIDs.contains(lvProductID)
+    self.tViewPurchased  = entitledIDs.contains(tvProductID)
     self.purchaseMade    = productPurchased
   }
 
@@ -159,14 +187,15 @@ class SKManager : ObservableObject {
     return isPurchased(product)
   }
 
-  func listenForTransactions() -> Task<Void, Error> {
-    Task(priority: .background) {
+  func listenForTransactions() -> Task<Void, Never> {
+    Task.detached(priority: .background) { [weak self] in
+      guard let self else { return }
       for await result in Transaction.updates {
         do {
-          let transaction = try self.checkVerified(result)
+          let transaction = try await self.checkVerified(result)
 
-          await self.updateCustomerProductStatus()
           await transaction.finish()
+          await self.updateCustomerProductStatus()
         } catch {
           print("Transaction failed verification")
         }
@@ -179,7 +208,9 @@ class SKManager : ObservableObject {
   func sync() {
     Task {
       try? await AppStore.sync()
-      canMakePayments = AppStore.canMakePayments
+      Task { @MainActor in
+        self.canMakePayments = AppStore.canMakePayments
+      }
     }
   }
 
@@ -192,3 +223,4 @@ class SKManager : ObservableObject {
     }
   }
 }
+

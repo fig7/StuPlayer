@@ -38,15 +38,18 @@ struct LyricsItem {
     func trackRateChanged(adjustRate: Bool, newTrackRate: Double)
   }
 
+  @Published var viewFocus: ViewFocus = .BrowserScrollView
+
   @Published var rootPath = ""
   @Published var formatList: [String] = ["From Folders", "From Metadata"]
 
-  @Published var format: String = "" {
+  @Published var format: String = "From Folders" {
     didSet {
       delegate?.formatChanged(newFormat: format)
     }
   }
 
+  @Published var genre = ""
   @Published var artist = ""
   @Published var album  = ""
 
@@ -216,25 +219,36 @@ struct LyricsItem {
     self.format = newFormat
   }
 
+  func setGenre(newGenre: String, newList: [String]) {
+    self.genre = newGenre
+    self.artist  = ""
+    self.album  = ""
+    setList(newList: newList)
+  }
+
   func setArtist(newArtist: String, newList: [String]) {
     self.artist = newArtist
     self.album  = ""
-
-    if((self.browserScrollPos >= 0) && (newList.count > 0)) { self.browserScrollPos = 0 } else { self.browserScrollPos = -1 }
-    self.browserItems = newList
+    setList(newList: newList)
   }
 
   func setAlbum(newAlbum: String, newList: [String]) {
     self.album = newAlbum
-
-    if((self.browserScrollPos >= 0) && (newList.count > 0)) { self.browserScrollPos = 0 } else { self.browserScrollPos = -1 }
-    self.browserItems = newList
+    setList(newList: newList)
   }
 
-  func setAll(newArtist: String, newAlbum: String, newList: [String]) {
+  func setAll(newGenre: String, newArtist: String, newAlbum: String, newList: [String]) {
+    self.genre  = newGenre
     self.artist = newArtist
     self.album  = newAlbum
+    setList(newList: newList)
+  }
 
+  func setList(newList: [String], keepCurrent: Bool = false)
+  {
+    // TODO: Keep item if possible? Just check if selected hasn't changed and the current name is in the new list
+    // Or (better) if the old and new lists are the same
+    // Do both. We could just be filtering the current list more (or filtering less)
     if((self.browserScrollPos >= 0) && (newList.count > 0)) { self.browserScrollPos = 0 } else { self.browserScrollPos = -1 }
     self.browserItems = newList
   }
@@ -308,8 +322,8 @@ struct LyricsItem {
     let playlistInfo = playlist.playlistInfo
 
     let playlistSplit = playlistInfo.playlistPath.split(separator: "/")
-    let artist = playlistSplit[0]
-    let album  = playlistSplit[1]
+    let artist = playlistSplit[1]
+    let album  = playlistSplit[2]
 
     let trackInfo    = "File:\t\t\(fileName)\nArtist:\t\(artist)\nAlbum:\t\(album)\nTrack:\t\(trackNum) of \(numTracks)"
     let metadataStr  = fetchMetadata(trackURL: newTrack.trackURL)
@@ -317,10 +331,15 @@ struct LyricsItem {
     self.lyricsInfo  = (String(artist), String(album), (fileName as NSString).deletingPathExtension)
   }
 
-  func setBrowserItemInfo(itemIndex: Int, artist: String, album: String, m3U: String?, trackURL: URL?) {
+  func setBrowserItemInfo(itemIndex: Int, genre: String, artist: String, album: String, m3U: String?, trackURL: URL?) {
     let trackNum  = itemIndex+1
     let numTracks = browserItems.count
     let itemText  = browserItems[itemIndex]
+
+    if(genre.isEmpty) {
+      browserItemInfo = "Genre (or type):\t\(browserItems[itemIndex])"
+      return
+    }
 
     if(artist.isEmpty) {
       browserItemInfo = "Artist:\t\(browserItems[itemIndex])"
@@ -357,6 +376,8 @@ struct LyricsItem {
       self.playlist  = ""
       self.numTracks = 0
 
+      self.playingTracks = []
+      self.searchString = ""
       self.playlistInfo = ""
       return
     }
@@ -479,8 +500,19 @@ struct LyricsItem {
     }
   }
 
-  func canClearAlbum()  -> Bool { return (filterString.isEmpty || (filterMode != .Track))  && !album.isEmpty }
-  func canClearArtist() -> Bool { return (filterString.isEmpty || (filterMode == .Artist)) && !artist.isEmpty }
+  func canClearGenre()  -> Bool { !genre.isEmpty  }
+  func canClearArtist() -> Bool { !artist.isEmpty }
+  func canClearAlbum()  -> Bool { !album.isEmpty  }
+
+  func canClickGenre()  -> Bool { return true }
+  func canClickArtist() -> Bool { return true }
+  func canClickAlbum()  -> Bool { return true }
+
+  func browserHome()    -> Bool { (genre.isEmpty && artist.isEmpty && album.isEmpty) ||
+                                  (!filterString.isEmpty && (filterMode == .Album) && (genre == "from filter") && (artist == "from filter")) ||
+                                  (!filterString.isEmpty && (filterMode == .Track) && (genre == "from filter") && (artist == "from filter") && (album == "from filter")) }
+
+  func canPlayAlbum() -> Bool { !album.isEmpty }
 
   func searchPrev() -> Bool {
     var prevIndex = searchIndex - 1

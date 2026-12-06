@@ -92,9 +92,9 @@ struct LyricsScrollView : View {
           }.frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
         }
       }
-      .onChange(of: playerSelection.lyricsPosition) { newPos in
-        if(newPos == -1) { return }
-        scrollViewProxy.scrollTo(newPos, anchor: .center)
+      .onChange(of: playerSelection.lyricsPosition) { prev, lyricsPosition in
+        if(lyricsPosition == -1) { return }
+        scrollViewProxy.scrollTo(lyricsPosition, anchor: .center)
       }
     }
   }

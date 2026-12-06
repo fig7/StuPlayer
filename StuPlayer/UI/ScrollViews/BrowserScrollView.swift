@@ -22,8 +22,8 @@ private struct BrowserItemView : View {
     self.model = model
     self.playerSelection = playerSelection
 
-    self.itemText     = itemText
-    self.itemIndex    = itemIndex
+    self.itemText  = itemText
+    self.itemIndex = itemIndex
 
     highlighted = (itemIndex == playerSelection.browserScrollPos)
   }
@@ -51,7 +51,7 @@ struct BrowserScrollView : View {
 
   let hasFocus: Bool
   let textHeight: CGFloat
-  let viewHeight: CGFloat
+  @State private var scrollViewHeight = CGFloat(0.0)
 
   var body : some View {
     ScrollViewReader { scrollViewProxy in
@@ -76,6 +76,17 @@ struct BrowserScrollView : View {
           }.frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
         }
       }
+      .background() {
+        GeometryReader { proxy in
+          Color.clear
+            .onAppear {
+              scrollViewHeight = proxy.size.height
+            }
+            .onChange(of: proxy.size.height) { prev, height in
+              scrollViewHeight = height
+            }
+        }
+      }
     }
   }
 
@@ -91,7 +102,7 @@ struct BrowserScrollView : View {
     let listLimit = playerSelection.browserItems.count - 1
     if(playerSelection.browserScrollPos >= listLimit) { return }
 
-    let linesToScroll = Int(0.5 + viewHeight / textHeight)
+    let linesToScroll = Int(0.5 + scrollViewHeight / textHeight)
     var newScrollPos  = ((playerSelection.browserScrollPos < 0) ? 0 : playerSelection.browserScrollPos) + linesToScroll
     if(newScrollPos > listLimit) { newScrollPos = listLimit }
 
@@ -117,7 +128,7 @@ struct BrowserScrollView : View {
   func browserPageUp(proxy: ScrollViewProxy) {
     if(playerSelection.browserScrollPos <= 0) { return }
 
-    let linesToScroll = Int(0.5 + viewHeight / textHeight)
+    let linesToScroll = Int(0.5 + scrollViewHeight / textHeight)
     var newScrollPos = playerSelection.browserScrollPos - linesToScroll
     if(newScrollPos < 0) { newScrollPos = 0 }
 

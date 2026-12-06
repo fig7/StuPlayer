@@ -52,10 +52,10 @@ struct PPView: View {
       else { Text("Purchase " + product!.displayName + " " + product!.displayPrice) }
     }
     .disabled((product == nil) || isPurchased)
-    .onChange(of: storeManager.spProducts) { _ in
+    .onChange(of: storeManager.spProducts) {
       Task { product = storeManager.productFromID(productID) }
     }
-    .onChange(of: storeManager.purchasedProducts) { _ in
+    .onChange(of: storeManager.purchasedProducts) {
       Task { isPurchased = storeManager.isPurchased(product) }
     }
   }
@@ -96,10 +96,10 @@ struct RPView: View {
       else { Text("Request refund for " + product!.displayName) }
     }
     .disabled((product == nil) || !isPurchased)
-    .onChange(of: skManager.spProducts) { _ in
+    .onChange(of: skManager.spProducts) {
       Task { product = skManager.productFromID(productID) }
     }
-    .onChange(of: skManager.purchasedProducts) { _ in
+    .onChange(of: skManager.purchasedProducts) {
       Task { isPurchased = skManager.isPurchased(product) }
     }
   }
@@ -142,7 +142,6 @@ struct InAppHTML: View {
     }
 }
 
-@available(macOS 13.0, *)
 struct LyricsTextEditor : View {
   @Binding var lyricsText: String
 
@@ -151,7 +150,6 @@ struct LyricsTextEditor : View {
   }
 }
 
-@available(macOS 13.0, *)
 struct LyricsEditView : View {
   @Environment(\.dismiss) var dismiss
 
@@ -165,13 +163,15 @@ struct LyricsEditView : View {
       return
     }
 
-    model.updateLyricsFile(trackURL: lyricsEditor.lyricsTrack, notesToWrite: lyricsAndNotes.1, lyricsToWrite: lyricsAndNotes.2)
+    model.updateLyricsFile(trackURL: lyricsEditor.lyricsTrack,
+                           notesToWrite: lyricsAndNotes.1, lyricsToWrite: lyricsAndNotes.2)
     model.refreshLyrics()
   }
 
   var body: some View {
     VStack(alignment: .trailing, spacing: 10) {
-      LyricsTextEditor(lyricsText: $lyricsEditor.lyricsText).frame(minWidth: 460, maxWidth: .infinity, minHeight: 340, maxHeight: .infinity)
+      LyricsTextEditor(lyricsText: $lyricsEditor.lyricsText)
+        .frame(minWidth: 460, maxWidth: .infinity, minHeight: 340, maxHeight: .infinity)
         .onDisappear() { lyricsEditor.lyricsEdit = false }
 
       HStack(spacing: 10) {
@@ -179,12 +179,55 @@ struct LyricsEditView : View {
 
         Button("Save changes", action: {
           saveLyrics()
+        }).padding()
+        .keyboardShortcut("s", modifiers: [.command])
+
+        Button("Save & close", action: {
+          saveLyrics()
+          dismiss()
+        }).padding()
+      }
+    }
+  }
+}
+
+struct SettingsEditView : View {
+  @Environment(\.dismiss) var dismiss
+
+  let model: PlayerDataModel
+  @ObservedObject var settingsEditor: SettingsEditor
+
+  private func saveSettings() {
+    // let lyricsAndNotes = model.lyricsForTrack(lyricsEditor.lyricsText)
+    // if(lyricsAndNotes.0 != nil) {
+      // model.playerAlert.triggerAlert(alertMessage: "Error decoding lyrics:\n" + lyricsAndNotes.0!)
+      // return
+    // }
+
+    // model.updateLyricsFile(trackURL: lyricsEditor.lyricsTrack, notesToWrite: lyricsAndNotes.1, lyricsToWrite: lyricsAndNotes.2)
+    // model.refreshLyrics()
+  }
+
+  var body: some View {
+    VStack(alignment: .trailing, spacing: 10) {
+      // LyricsTextEditor(lyricsText: $lyricsEditor.lyricsText)
+      // .frame(minWidth: 460, maxWidth: .infinity, minHeight: 340, maxHeight: .infinity)
+      //  .onDisappear() { lyricsEditor.lyricsEdit = false }
+
+      Text("Testing")
+        .onDisappear() { settingsEditor.settingsEdit = false }
+
+      HStack(spacing: 10) {
+        DummyView(action: { dismiss() }).keyboardShortcut(.escape, modifiers: [])
+
+        Button("Save changes", action: {
+          saveSettings()
         })
         .padding()
         .keyboardShortcut("s", modifiers: [.command])
 
         Button("Save & close", action: {
-          saveLyrics()
+          saveSettings()
           dismiss()
         })
         .padding()
@@ -193,24 +236,25 @@ struct LyricsEditView : View {
   }
 }
 
-@available(macOS 13.0, *)
-struct StuPlayerApp13 : App {
+struct StuPlayerApp : App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
   @Environment(\.openWindow) private var openWindow
 
-  @StateObject private var skManager    = SKManager()
-  @StateObject private var lyricsEditor = LyricsEditor()
+  @StateObject private var skManager      = SKManager()
+  @StateObject private var lyricsEditor   = LyricsEditor()
+  @StateObject private var settingsEditor = SettingsEditor()
   @State private var playerDataModel: PlayerDataModel
 
   init() {
-    let playerAlert     = PlayerAlert()
     let playerSelection = PlayerSelection()
-    playerDataModel = PlayerDataModel(playerAlert: playerAlert, playerSelection: playerSelection)
+    let playerAlert     = PlayerAlert()
+    playerDataModel = PlayerDataModel(playerSelection: playerSelection, playerAlert: playerAlert)
   }
 
   var body: some Scene {
     WindowGroup() {
-      ContentView(model: playerDataModel, skManager: skManager, lyricsEditor: lyricsEditor, playerAlert: playerDataModel.playerAlert, playerSelection: playerDataModel.playerSelection)
+      ContentView(model: playerDataModel, playerSelection: playerDataModel.playerSelection, skManager: skManager,
+                  lyricsEditor: lyricsEditor, settingsEditor: settingsEditor, playerAlert: playerDataModel.playerAlert)
     }
     .defaultSize(width: 1394, height: 734)
     .commands {
@@ -235,11 +279,18 @@ struct StuPlayerApp13 : App {
       }
     }
 
-    Window("StuPlayer In-App Purchases", id: "spInApp") {
-      InAppHTML().frame(width: 560, height: 420)
+    Window("Settings", id: "spSettings") {
+        SettingsEditView(model: playerDataModel, settingsEditor: settingsEditor)
+    }.windowResizability(.contentMinSize)
+      .onChange(of: settingsEditor.settingsEdit) { prev, settingsEdit in
+      if(!settingsEdit) { return }
+      openWindow(id: "spSettings")
     }
-    .windowResizability(.contentSize)
-    .onChange(of: skManager.inAppHelpTriggered) { _ in
+
+    Window("In-App Purchases", id: "spInApp") {
+      InAppHTML().frame(width: 560, height: 420)
+    }.windowResizability(.contentSize)
+    .onChange(of: skManager.inAppHelpTriggered) {
       skManager.inAppHelpTriggered = false
       openWindow(id: "spInApp")
     }
@@ -248,63 +299,17 @@ struct StuPlayerApp13 : App {
       if(lyricsEditor.lyricsEdit) {
         LyricsEditView(model: playerDataModel, lyricsEditor: lyricsEditor)
       } else { Text("Lyrics edit window").frame(width: 460, height: 340) }
-    }
-    .windowResizability(.contentMinSize)
-    .onChange(of: lyricsEditor.lyricsEdit) { lyricsEdit in
+    }.windowResizability(.contentMinSize)
+    .onChange(of: lyricsEditor.lyricsEdit) { prev, lyricsEdit in
       if(!lyricsEdit) { return }
       openWindow(id: "spLyricsEdit")
     }
   }
 }
 
-struct StuPlayerApp: App {
-  @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-
-  @StateObject private var skManager    = SKManager()
-  @StateObject private var lyricsEditor = LyricsEditor()
-  @State private var playerDataModel: PlayerDataModel
-
-  init() {
-    let playerAlert     = PlayerAlert()
-    let playerSelection = PlayerSelection()
-    playerDataModel = PlayerDataModel(playerAlert: playerAlert, playerSelection: playerSelection)
-  }
-
-  var body: some Scene {
-    WindowGroup() {
-      ContentView(model: playerDataModel, skManager: skManager, lyricsEditor: lyricsEditor, playerAlert: playerDataModel.playerAlert, playerSelection: playerDataModel.playerSelection)
-    }
-    .commands {
-      CommandGroup(replacing: .newItem) { }
-      CommandMenu("Purchases") {
-        PPView(productID: plvProductID, storeManager: skManager).disabled(!skManager.canMakePayments)
-        RPView(skManager: skManager, productID: plvProductID).disabled(!skManager.canMakePayments)
-
-        Divider()
-
-        PPView(productID: lvProductID, storeManager: skManager).disabled(!skManager.canMakePayments)
-        RPView(skManager: skManager, productID: lvProductID).disabled(!skManager.canMakePayments)
-
-        Divider()
-
-        PPView(productID: tvProductID, storeManager: skManager).disabled(!skManager.canMakePayments)
-        RPView(skManager: skManager, productID: tvProductID).disabled(!skManager.canMakePayments)
-
-        Divider()
-
-        Button("Restore purchases", action: { skManager.sync() })
-      }
-    }
-  }
-}
-
 @main
 struct Main {
-    static func main() {
-        if #available(macOS 13.0, *) {
-          StuPlayerApp13.main()
-        } else {
-          StuPlayerApp.main()
-        }
-    }
+  static func main() {
+    StuPlayerApp.main()
+  }
 }

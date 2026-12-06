@@ -12,25 +12,32 @@ import OSLog
 import SFBAudioEngine
 
 // Type aliases
+// Structures for tracks
+// Genre (Type) / Artist / Album / "M3U"
 typealias M3UDict   = [String : [String : String]]
 typealias TrackDict = [String : [String : [String]]]
 
 typealias AllM3UDict     = [String : M3UDict]
 typealias AllTracksDict  = [String : TrackDict]
 
+// Array of playlists
 typealias Playlists = [Playlist]
 
 // Enumerations
-enum StoppingReason { case PlaybackError, EndOfAudio, PlayAllPressed, StopPressed, TrackPressed, PlayingTrackPressed, PreviousPressed, NextPressed, RestartPressed, ReshufflePressed }
-enum StorageError: Error { case BookmarkCreationFailed, TypesCreationFailed, DictionaryCreationFailed, ReadingTypesFailed, ReadingDismissedFailed }
+enum StoppingReason { case PlaybackError, EndOfAudio, PlayAllPressed, StopPressed, TrackPressed,
+                           PlayingTrackPressed, PreviousPressed, NextPressed, RestartPressed, ReshufflePressed }
+
+enum StorageError: Error { case BookmarkCreationFailed, TypesCreationFailed,
+                                DictionaryCreationFailed, ReadingTypesFailed, ReadingDismissedFailed }
+
 enum TrackError:   Error { case ReadingTypesFailed, ReadingArtistsFailed, ReadingAlbumsFailed, MissingM3U }
 
 // Local storage paths
 let rootBookmark   = "RootBM.dat"
 let rootFormatFile = "RootFormat.dat"
 
-let m3UFile         = "Playlists.dat"
-let trackFile       = "Tracks.dat"
+let m3UFile   = "Playlists.dat"
+let trackFile = "Tracks.dat"
 
 let trackCountdownFile = "Countdown.dat"
 let dismissedViewsFile = "DismissedViews.dat"
@@ -46,8 +53,8 @@ let player        = AudioPlayer()
 let timePitchUnit = AVAudioUnitTimePitch()
 
 @MainActor class PlayerDataModel : NSObject, AudioPlayer.Delegate, PlayerSelection.Delegate {
-  var playerAlert: PlayerAlert
   var playerSelection: PlayerSelection
+  var playerAlert: PlayerAlert
 
   let fm = FileManager.default
   let logManager      = LogFileManager()
@@ -57,26 +64,15 @@ let timePitchUnit = AVAudioUnitTimePitch()
   var bmURL = URL(fileURLWithPath: "/")
 
   var rootPath    = "/"
-  var musicPath   = "/"
   var trackErrors = false
 
   var allM3UDict: AllM3UDict       = [:]
   var allTracksDict: AllTracksDict = [:]
 
-  var m3UDict: M3UDict      = [:]
-  var tracksDict: TrackDict = [:]
-  var typesList: [String]   = []
-
   var selectedFormat   = ""
-  var selectedType     = ""
+  var selectedGenre    = ""
   var selectedArtist   = ""
   var selectedAlbum    = ""
-
-  var filteredArtist = ""
-  var filteredAlbum  = ""
-
-  var filteredAlbums: [(artist: String, album: String)] = []
-  var filteredTracks: [(artist: String, album: String, track: String)] = []
 
   var playPosition = 0
   var nowPlaying   = false
@@ -97,9 +93,9 @@ let timePitchUnit = AVAudioUnitTimePitch()
   var playbackTimer: Timer?
   var delayTask: Task<Void, Never>?
 
-  init(playerAlert: PlayerAlert, playerSelection: PlayerSelection) {
-    self.playerAlert     = playerAlert
+  init(playerSelection: PlayerSelection, playerAlert: PlayerAlert) {
     self.playerSelection = playerSelection
+    self.playerAlert     = playerAlert
 
     self.bmData = PlayerDataModel.getBookmarkData()
     if let bmData = self.bmData {
@@ -129,7 +125,6 @@ let timePitchUnit = AVAudioUnitTimePitch()
 
     do {
       try self.selectedFormat = PlayerDataModel.getFormat(formatFile: rootFormatFile)
-      self.selectedType = "MP3 & FLAC" // TODO: Hack for now. Just implement as another level.
     } catch {
       logManager.append(logCat: .LogInitError,   logMessage: "Error reading types")
       logManager.append(logCat: .LogThrownError, logMessage: "Types error: " + error.localizedDescription)
@@ -189,10 +184,6 @@ let timePitchUnit = AVAudioUnitTimePitch()
       logManager.append(logCat: .LogInitError, logMessage: "\(error.localizedDescription)")
     }
 
-    self.m3UDict    = allM3UDict[selectedType] ?? [:]
-    self.tracksDict = allTracksDict[selectedType] ?? [:]
-    self.musicPath  = rootPath + selectedType + "/"
-
     // NSObject
     super.init()
 
@@ -202,13 +193,13 @@ let timePitchUnit = AVAudioUnitTimePitch()
       playerSelection.setDelegate(delegate: self)
       playerSelection.setRootPath(newRootPath: rootPath)
       playerSelection.setFormat(newFormat: selectedFormat)
-      playerSelection.setAll(newArtist: selectedArtist, newAlbum: selectedAlbum, newList: tracksDict.keys.sorted())
+      playerSelection.setAll(newGenre: selectedGenre, newArtist: selectedArtist, newAlbum: selectedAlbum, newList: allTracksDict.keys.sorted())
 
       playerSelection.trackCountdown = trackCountdown
       playerSelection.dismissedViews = (plViewDismissed, lViewDismissed, tViewDismissed)
 
       timePitchUnit.auAudioUnit.shouldBypassEffect = true
-      player.withEngine { engine in
+      player.modifyProcessingGraph { engine in
         // TODO: Fix for Opus (sample rate converter)
         // TODO: Maybe need to look at reconfigureProcessingGraph !?
         let mainMixer   = engine.mainMixerNode
@@ -571,36 +562,13 @@ let timePitchUnit = AVAudioUnitTimePitch()
       case .TrackPressed:
         playPosition = 0
 
-        let album = playerSelection.album
-        if(album.hasPrefix("from filter")) {
-          // Filtered tracks
-          var playlists = Playlists()
-          for artistAlbumAndTrack in filteredTracks {
-            let artist = artistAlbumAndTrack.artist
-            let album  = artistAlbumAndTrack.album
+        let album  = playerSelection.album
+        let artist = playerSelection.artist
+        let genre  = playerSelection.genre
+        let playlistFile = allM3UDict[genre]![artist]![album]!
+        let albumTracks  = allTracksDict[genre]![artist]![album]!
 
-            let playlistFile = m3UDict[artist]![album]!
-            let playlistInfo = PlaylistInfo(playlistFile: playlistFile, playlistPath: artist + "/" + album + "/", numTracks: 1)
-            playlists.append(Playlist(playlistInfo: playlistInfo, tracks: [artistAlbumAndTrack.track]))
-          }
-
-          playTracks(playlists: playlists, trackNum: pendingTrack!)
-          break
-        }
-
-        var artist = playerSelection.artist
-        if(artist.hasPrefix("from filter")) {
-          let start = artist.index(artist.startIndex, offsetBy: 13)
-          artist.removeSubrange(artist.startIndex..<start)
-
-          let end = artist.index(artist.endIndex, offsetBy: -1)
-          artist.removeSubrange(end..<artist.endIndex)
-        }
-
-        let playlistFile = m3UDict[artist]![album]!
-        let albumTracks  = tracksDict[artist]![album]!
-
-        let playlistInfo = PlaylistInfo(playlistFile: playlistFile, playlistPath: artist + "/" + album + "/", numTracks: albumTracks.count)
+        let playlistInfo = PlaylistInfo(playlistFile: playlistFile, playlistPath: genre + "/" + artist + "/" + album + "/", numTracks: albumTracks.count)
         playTracks(playlists: [Playlist(playlistInfo: playlistInfo, tracks: albumTracks)], trackNum: pendingTrack!)
         pendingTrack = nil
 
@@ -731,205 +699,49 @@ let timePitchUnit = AVAudioUnitTimePitch()
     logManager.append(logCat: .LogPlaybackError, logMessage: playbackError)
   }
 
-  func clearFilteredArtist() {
-    if(filteredArtist.isEmpty) { return }
-    filteredArtist = ""
+  func genreClicked() {
+    if (selectedArtist.isEmpty) {
+      playAll()
+      return
+    }
 
-    let artistList = artists(filteredBy: playerSelection.filterString)
-    playerSelection.setArtist(newArtist: "", newList: artistList);
+    // TODO: scroll pos for each level (or refactor into our own scroll view, and make the ui just display the right one)
+    playerSelection.browserScrollPos = -1
+    clearArtist()
+  }
+
+  func clearGenre() {
+    if(selectedGenre.isEmpty) { return }
+
+    selectedGenre  = ""
+    selectedArtist = ""
+    selectedAlbum  = ""
+    playerSelection.setAll(newGenre: selectedGenre, newArtist: selectedArtist, newAlbum: selectedAlbum, newList: genreList())
   }
 
   func artistClicked() {
+    if (selectedAlbum.isEmpty) {
+      playAll()
+      return
+    }
+
     playerSelection.browserScrollPos = -1
     clearAlbum()
   }
 
   func clearArtist() {
-    if(!playerSelection.filterString.isEmpty) {
-      clearFilteredArtist()
-      return
-    }
-
     if(selectedArtist.isEmpty) { return }
+
     selectedArtist = ""
     selectedAlbum  = ""
-
-    let artistList = tracksDict.keys.sorted()
-    playerSelection.setArtist(newArtist: "", newList: artistList)
-  }
-
-  func clearFilteredAlbum() {
-    if(filteredAlbum.isEmpty) { return }
-    filteredAlbum = ""
-
-    var albumList: [String] = []
-    if(playerSelection.filterMode == .Artist) {
-      albumList = tracksDict[filteredArtist]!.keys.sorted()
-    } else {
-      for artistAndAlbum in filteredAlbums {
-        albumList.append(artistAndAlbum.album)
-      }
-    }
-
-    playerSelection.setAlbum(newAlbum: "", newList: albumList);
+    playerSelection.setArtist(newArtist: selectedArtist, newList: artistList())
   }
 
   func clearAlbum() {
-    if(!playerSelection.filterString.isEmpty) {
-      clearFilteredAlbum()
-      return
-    }
-
     if(selectedAlbum.isEmpty) { return }
+
     selectedAlbum = ""
-
-    let albumList = tracksDict[selectedArtist]!.keys.sorted()
-    playerSelection.setAlbum(newAlbum: "", newList: albumList)
-  }
-
-  func clearAlbumOrArtist() {
-    if(playerSelection.canClearAlbum())  { clearAlbum(); return }
-    if(playerSelection.canClearArtist()) { clearArtist(); return }
-  }
-
-  func clearAlbumAndArtist() {
-    if(playerSelection.canClearAlbum())  { clearAlbum()  }
-    if(playerSelection.canClearArtist()) { clearArtist() }
-  }
-
-  func artistFilterItemSelected(itemIndex: Int, itemText: String) {
-    if(filteredArtist.isEmpty) {
-      filteredArtist = itemText
-
-      let albumList = tracksDict[filteredArtist]!.keys.sorted()
-      playerSelection.setArtist(newArtist: filteredArtist, newList: albumList)
-      return
-    }
-
-    if(filteredAlbum.isEmpty) {
-      filteredAlbum = itemText
-
-      let trackList = tracksDict[filteredArtist]![filteredAlbum]!
-      playerSelection.setAlbum(newAlbum: filteredAlbum, newList: trackList)
-      return
-    }
-
-    // Track selected, play it
-    if(player.isPlaying) {
-      pendingTrack = itemIndex+1
-      stopReason   = StoppingReason.TrackPressed
-
-      player.stop()
-      return
-    }
-
-    // Can't play if we haven't got the root folder
-    guard bmData != nil else { return }
-
-    if(!bmURL.startAccessingSecurityScopedResource()) {
-      logManager.append(throwType: "URLAccess", logMessage: "Play track failed to access: " + bmURL.folderPath())
-      playerAlert.triggerAlert(alertMessage: "Unable to play: Access denied. Check log file for details.")
-      return
-    }
-
-    let playlistFile = m3UDict[filteredArtist]![filteredAlbum]!
-    let albumTracks  = tracksDict[filteredArtist]![filteredAlbum]!
-    let playlistInfo = PlaylistInfo(playlistFile: playlistFile, playlistPath: filteredArtist + "/" + filteredAlbum + "/", numTracks: albumTracks.count)
-    playTracks(playlists: [Playlist(playlistInfo: playlistInfo, tracks: albumTracks)], trackNum: itemIndex+1)
-  }
-
-  func albumFilterItemSelected(itemIndex: Int, itemText: String) {
-    if(filteredAlbum.isEmpty) {
-      let artistAndAlbum = filteredAlbums[itemIndex]
-      let artist = artistAndAlbum.artist
-      let album  = artistAndAlbum.album
-
-      filteredArtist = "from filter (\(artist))"
-      filteredAlbum  = album
-
-      let trackList = tracksDict[artist]![album]!
-      playerSelection.setAll(newArtist: filteredArtist, newAlbum: filteredAlbum, newList: trackList)
-      return
-    }
-
-    // Track selected, play it
-    if(player.isPlaying) {
-      pendingTrack = itemIndex+1
-      stopReason   = StoppingReason.TrackPressed
-
-      player.stop()
-      return
-    }
-
-    // Can't play if we haven't got the root folder
-    guard bmData != nil else { return }
-
-    if(!bmURL.startAccessingSecurityScopedResource()) {
-      logManager.append(throwType: "URLAccess", logMessage: "Play track failed to access: " + bmURL.folderPath())
-      playerAlert.triggerAlert(alertMessage: "Unable to play: Access denied. Check log file for details.")
-      return
-    }
-
-    var artist = filteredArtist
-    let start = artist.index(artist.startIndex, offsetBy: 13)
-    artist.removeSubrange(artist.startIndex..<start)
-
-    let end = artist.index(artist.endIndex, offsetBy: -1)
-    artist.removeSubrange(end..<artist.endIndex)
-
-    let album = filteredAlbum
-    let playlistFile = m3UDict[artist]![album]!
-    let albumTracks  = tracksDict[artist]![album]!
-    let playlistInfo = PlaylistInfo(playlistFile: playlistFile, playlistPath: artist + "/" + album + "/", numTracks: albumTracks.count)
-    playTracks(playlists: [Playlist(playlistInfo: playlistInfo, tracks: albumTracks)], trackNum: itemIndex+1)
-  }
-
-  func trackFilterItemSelected(itemIndex: Int, itemText: String) {
-    // Track selected, play it
-    if(player.isPlaying) {
-      pendingTrack = itemIndex+1
-      stopReason   = StoppingReason.TrackPressed
-
-      player.stop()
-      return
-    }
-
-    // Can't play if we haven't got the root folder
-    guard bmData != nil else { return }
-
-    if(!bmURL.startAccessingSecurityScopedResource()) {
-      logManager.append(throwType: "URLAccess", logMessage: "Play track failed to access: " + bmURL.folderPath())
-      playerAlert.triggerAlert(alertMessage: "Unable to play: Access denied. Check log file for details.")
-      return
-    }
-
-    // From filtered tracks
-    var playlists = Playlists()
-    for artistAlbumAndTrack in filteredTracks {
-      let artist = artistAlbumAndTrack.artist
-      let album  = artistAlbumAndTrack.album
-
-      let playlistFile = m3UDict[artist]![album]!
-      let playlistInfo = PlaylistInfo(playlistFile: playlistFile, playlistPath: artist + "/" + album + "/", numTracks: 1)
-      playlists.append(Playlist(playlistInfo: playlistInfo, tracks: [artistAlbumAndTrack.track]))
-    }
-
-    playTracks(playlists: playlists, trackNum: itemIndex+1)
-  }
-
-  func filteredItemSelected(itemIndex: Int, itemText: String) {
-    switch(playerSelection.filterMode) {
-    case .Artist:
-      artistFilterItemSelected(itemIndex: itemIndex, itemText: itemText)
-
-    case .Album:
-      albumFilterItemSelected(itemIndex: itemIndex, itemText: itemText)
-      break
-
-    case .Track:
-      trackFilterItemSelected(itemIndex: itemIndex, itemText: itemText)
-      break
-    }
+    playerSelection.setAlbum(newAlbum: "", newList: albumList())
   }
 
   func browserItemClicked(itemIndex: Int, itemText: String) {
@@ -940,24 +752,21 @@ let timePitchUnit = AVAudioUnitTimePitch()
   }
 
   func browserItemSelected(itemIndex: Int, itemText: String) {
-    if(!playerSelection.filterString.isEmpty) {
-      filteredItemSelected(itemIndex: itemIndex, itemText: itemText)
+    if(selectedGenre.isEmpty) {
+      selectedGenre = itemText
+      playerSelection.setGenre(newGenre: selectedGenre, newList: artistList())
       return
     }
 
     if(selectedArtist.isEmpty) {
       selectedArtist = itemText
-
-      let albumList = tracksDict[selectedArtist]!.keys.sorted()
-      playerSelection.setArtist(newArtist: selectedArtist, newList: albumList)
+      playerSelection.setArtist(newArtist: selectedArtist, newList: albumList())
       return
     }
 
     if(selectedAlbum.isEmpty) {
       selectedAlbum = itemText
-
-      let trackList = tracksDict[selectedArtist]![selectedAlbum]!
-      playerSelection.setAlbum(newAlbum: selectedAlbum, newList: trackList)
+      playerSelection.setAlbum(newAlbum: selectedAlbum, newList: trackList())
       return
     }
 
@@ -979,9 +788,9 @@ let timePitchUnit = AVAudioUnitTimePitch()
       return
     }
 
-    let playlistFile = m3UDict[selectedArtist]![selectedAlbum]!
-    let albumTracks  = tracksDict[selectedArtist]![selectedAlbum]!
-    let playlistInfo = PlaylistInfo(playlistFile: playlistFile, playlistPath: selectedArtist + "/" + selectedAlbum + "/", numTracks: albumTracks.count)
+    let playlistFile = allM3UDict[selectedGenre]![selectedArtist]![selectedAlbum]!
+    let albumTracks  = allTracksDict[selectedGenre]![selectedArtist]![selectedAlbum]!
+    let playlistInfo = PlaylistInfo(playlistFile: playlistFile, playlistPath: selectedGenre + "/" + selectedArtist + "/" + selectedAlbum + "/", numTracks: albumTracks.count)
     playTracks(playlists: [Playlist(playlistInfo: playlistInfo, tracks: albumTracks)], trackNum: itemIndex+1)
   }
 
@@ -1072,12 +881,13 @@ let timePitchUnit = AVAudioUnitTimePitch()
 
   func updatePlayingPosition() {
     playbackTimer?.invalidate()
-    playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true, block: { _ in
-      Task { @MainActor [weak self] in
+    playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true,
+      block: { [weak self] _ in
         guard let self else { return }
-        performPositionUpdate()
-       }
-    })
+        Task { @MainActor in
+          self.performPositionUpdate()
+         }
+      })
   }
 
   func seekTo(newPosition: Double) {
@@ -1103,7 +913,7 @@ let timePitchUnit = AVAudioUnitTimePitch()
 
   func configurePlayback(playlists: Playlists, trackNum: Int) {
     let shuffleTracks = playerSelection.shuffleTracks
-    playlistManager.setMusicPath(musicPath: musicPath)
+    playlistManager.setMusicPath(musicPath: rootPath)
     playlistManager.generatePlaylist(playlists: playlists, trackNum: trackNum, shuffleTracks: shuffleTracks)
 
     playPosition = (trackNum == 0) ? 0 : (shuffleTracks) ? 0 : trackNum-1
@@ -1156,14 +966,17 @@ let timePitchUnit = AVAudioUnitTimePitch()
     }
   }
 
-  func playAllArtists() {
+  func playAllGenres() {
     var playlists = Playlists()
-    for artist in playerSelection.browserItems {
-      let albums = tracksDict[artist]!
-      for album in albums.keys.sorted() {
-        let albumTracks = albums[album]!
-        if(!albumTracks.isEmpty) {
-          let playlistInfo = PlaylistInfo(playlistFile: m3UDict[artist]![album]!, playlistPath: artist + "/" + album + "/", numTracks: albumTracks.count)
+    for genre in playerSelection.browserItems {
+      let artists = allTracksDict[genre]!
+      for artist in artists.keys.sorted() {
+        let albums = artists[artist]!
+        for album in albums.keys.sorted() {
+          let albumTracks = albums[album]!
+          if(albumTracks.isEmpty) { continue }
+
+          let playlistInfo = PlaylistInfo(playlistFile: allM3UDict[genre]![artist]![album]!, playlistPath: genre + "/" + artist + "/" + album + "/", numTracks: albumTracks.count)
           playlists.append(Playlist(playlistInfo: playlistInfo, tracks: albumTracks))
         }
       }
@@ -1173,14 +986,15 @@ let timePitchUnit = AVAudioUnitTimePitch()
     playTracks(playlists: playlists)
   }
 
-  func playAlbumsFromFilter() {
+  func playAllArtists() {
     var playlists = Playlists()
-    for artistAndAlbum in filteredAlbums {
-      let artist = artistAndAlbum.artist
-      let album  = artistAndAlbum.album
-      let albumTracks = tracksDict[artist]![album]!
-      if(!albumTracks.isEmpty) {
-        let playlistInfo = PlaylistInfo(playlistFile: m3UDict[artist]![album]!, playlistPath: artist + "/" + album + "/", numTracks: albumTracks.count)
+    for artist in playerSelection.browserItems {
+      let albums = allTracksDict[selectedGenre]![artist]!
+      for album in albums.keys.sorted() {
+        let albumTracks = albums[album]!
+        if(albumTracks.isEmpty) { continue }
+
+        let playlistInfo = PlaylistInfo(playlistFile: allM3UDict[selectedGenre]![artist]![album]!, playlistPath: selectedGenre + "/" + artist + "/" + album + "/", numTracks: albumTracks.count)
         playlists.append(Playlist(playlistInfo: playlistInfo, tracks: albumTracks))
       }
     }
@@ -1190,19 +1004,16 @@ let timePitchUnit = AVAudioUnitTimePitch()
   }
 
   func playAllAlbums() {
+    let genre  = playerSelection.genre
     let artist = playerSelection.artist
-    if(artist.hasPrefix("from filter")) {
-      playAlbumsFromFilter()
-      return
-    }
 
     var playlists = Playlists()
     for album in playerSelection.browserItems {
-      let albumTracks = tracksDict[artist]![album]!
-      if(!albumTracks.isEmpty) {
-        let playlistInfo = PlaylistInfo(playlistFile: m3UDict[artist]![album]!, playlistPath: artist + "/" + album + "/", numTracks: albumTracks.count)
-        playlists.append(Playlist(playlistInfo: playlistInfo, tracks: albumTracks))
-      }
+      let albumTracks = allTracksDict[genre]![artist]![album]!
+      if(albumTracks.isEmpty) { continue }
+
+      let playlistInfo = PlaylistInfo(playlistFile: allM3UDict[genre]![artist]![album]!, playlistPath: genre + "/" + artist + "/" + album + "/", numTracks: albumTracks.count)
+      playlists.append(Playlist(playlistInfo: playlistInfo, tracks: albumTracks))
     }
 
     if(playlists.isEmpty) { return }
@@ -1210,37 +1021,15 @@ let timePitchUnit = AVAudioUnitTimePitch()
   }
 
   func playAlbum() {
-    let album = playerSelection.album
-    if(album.hasPrefix("from filter")) {
-      // Filtered tracks
-      var playlists = Playlists()
-      for artistAlbumAndTrack in filteredTracks {
-        let artist = artistAlbumAndTrack.artist
-        let album  = artistAlbumAndTrack.album
+    let album  = playerSelection.album
+    let genre  = playerSelection.genre
+    let artist = playerSelection.artist
 
-        let playlistFile = m3UDict[artist]![album]!
-        let playlistInfo = PlaylistInfo(playlistFile: playlistFile, playlistPath: artist + "/" + album + "/", numTracks: 1)
-        playlists.append(Playlist(playlistInfo: playlistInfo, tracks: [artistAlbumAndTrack.track]))
-      }
-
-      playTracks(playlists: playlists)
-      return
-    }
-
-    var artist = playerSelection.artist
-    if(artist.hasPrefix("from filter")) {
-      let start = artist.index(artist.startIndex, offsetBy: 13)
-      artist.removeSubrange(artist.startIndex..<start)
-
-      let end = artist.index(artist.endIndex, offsetBy: -1)
-      artist.removeSubrange(end..<artist.endIndex)
-    }
-
-    let albumTracks = tracksDict[artist]![album]!
+    let albumTracks = allTracksDict[genre]![artist]![album]!
     if(albumTracks.isEmpty) { return }
 
     var playlists = Playlists()
-    let playlistInfo = PlaylistInfo(playlistFile: m3UDict[artist]![album]!, playlistPath: artist + "/" + album + "/", numTracks: albumTracks.count)
+    let playlistInfo = PlaylistInfo(playlistFile: allM3UDict[genre]![artist]![album]!, playlistPath: genre + "/" + artist + "/" + album + "/", numTracks: albumTracks.count)
     playlists.append(Playlist(playlistInfo: playlistInfo, tracks: albumTracks))
 
     playTracks(playlists: playlists)
@@ -1251,7 +1040,7 @@ let timePitchUnit = AVAudioUnitTimePitch()
     guard bmData != nil else { return }
 
     // Or if there are no tracks
-    guard !tracksDict.isEmpty else { return }
+    guard !allTracksDict.isEmpty else { return }
 
     if(player.isPlaying) {
       stopReason = StoppingReason.PlayAllPressed
@@ -1262,6 +1051,11 @@ let timePitchUnit = AVAudioUnitTimePitch()
     if(!bmURL.startAccessingSecurityScopedResource()) {
       logManager.append(throwType: "URLAccess", logMessage: "Play all failed to access: " + bmURL.folderPath())
       playerAlert.triggerAlert(alertMessage: "Unable to play: Access denied. Check log file for details.")
+      return
+    }
+
+    if(playerSelection.genre.isEmpty) {
+      playAllGenres()
       return
     }
 
@@ -1685,16 +1479,13 @@ func refreshLyrics() {
     return (m3Us, tracks)
   }
 
-  func saveFormat() throws {
+  private func saveFormat() throws {
     try selectedFormat.write(toFile: rootFormatFile, atomically: true, encoding: .utf8)
   }
 
-  func scanTypes() throws {
-    typesList.removeAll()
-    selectedType = ""
-
+  private func scanGenres() throws {
     do {
-      logManager.append(logCat: .LogInfo, logMessage: "Scanning for types in \(rootPath)")
+      logManager.append(logCat: .LogInfo, logMessage: "Scanning for genres in \(rootPath)")
       let types = try fm.contentsOfDirectory(atPath: rootPath)
       for type in types {
         let filePath = rootPath + type
@@ -1704,22 +1495,19 @@ func refreshLyrics() {
         if(fm.fileExists(atPath: filePath, isDirectory: &isDir)) {
           if(isDir.boolValue) {
             // Valid type directory found
-            typesList.append(type)
+            allM3UDict[type]    = [:]
+            allTracksDict[type] = [:]
           }
         }
       }
 
-      typesList.sort()
-      if(typesList.count > 0) {
-        selectedType = typesList[0]
-      } else {
-        logManager.append(logCat: .LogScanError, logMessage: "Updating types: No type folders found")
+      if(allM3UDict.isEmpty) {
+        logManager.append(logCat: .LogScanError, logMessage: "Updating genres: No folders found")
       }
 
-      try saveFormat()
-      logManager.append(logCat: .LogInfo, logMessage: "Scanning for types... done")
+      logManager.append(logCat: .LogInfo, logMessage: "Scanning for genres... done")
     } catch {
-      logManager.append(logCat: .LogScanError,   logMessage: "Updating types failed")
+      logManager.append(logCat: .LogScanError,   logMessage: "Updating genres failed")
       logManager.append(logCat: .LogThrownError, logMessage: "Scan error: " + error.localizedDescription)
       throw StorageError.TypesCreationFailed
     }
@@ -1741,13 +1529,14 @@ func refreshLyrics() {
 
   func scanArtists() throws {
     trackErrors = false
-    for type in typesList {
-      let typePath = rootPath + type + "/"
-      logManager.append(logCat: .LogInfo, logMessage: "Scanning for artists in \(typePath)")
+    let genres = allM3UDict.keys
+    for genre in  genres {
+      let genrePath = rootPath + genre + "/"
+      logManager.append(logCat: .LogInfo, logMessage: "Scanning for artists in \(genrePath)")
 
-      let artistDict = scanArtists(typePath)
-      allM3UDict[type]    = artistDict.m3Us
-      allTracksDict[type] = artistDict.tracks
+      let artistDict = scanArtists(genrePath)
+      allM3UDict[genre]    = artistDict.m3Us
+      allTracksDict[genre] = artistDict.tracks
     }
 
     if(trackErrors) {
@@ -1758,17 +1547,17 @@ func refreshLyrics() {
     logManager.append(logCat: .LogInfo, logMessage: "Scanning for artists... done")
   }
 
-  func scanArtists(_ typePath: String) -> (m3Us: M3UDict, tracks: TrackDict) {
+  func scanArtists(_ genrePath: String) -> (m3Us: M3UDict, tracks: TrackDict) {
     var m3Us: M3UDict = [:]
     var tracks: TrackDict = [:]
 
     do {
-      let artists = try fm.contentsOfDirectory(atPath: typePath)
+      let artists = try fm.contentsOfDirectory(atPath: genrePath)
 
       // Make a dictionary for each one and write it out
       var artistFolders = false
       for artist in artists {
-        let filePath = typePath + artist
+        let filePath = genrePath + artist
 
         var isDir: ObjCBool = false
         if(fm.fileExists(atPath: filePath, isDirectory: &isDir)) {
@@ -1783,11 +1572,11 @@ func refreshLyrics() {
 
       if(!artistFolders) {
         trackErrors = true
-        logManager.append(logCat: .LogScanError,   logMessage: "No Artist folders for: " + typePath)
+        logManager.append(logCat: .LogScanError,   logMessage: "No Artist folders for: " + genrePath)
       }
     } catch {
       trackErrors = true
-      logManager.append(logCat: .LogScanError,   logMessage: "Scanning " + typePath + " failed")
+      logManager.append(logCat: .LogScanError,   logMessage: "Scanning " + genrePath + " failed")
       logManager.append(logCat: .LogThrownError, logMessage: "Scan error: " + error.localizedDescription)
     }
 
@@ -1809,7 +1598,7 @@ func refreshLyrics() {
 
     var scanError = ""
     do {
-      try scanTypes()
+      try scanGenres()
       try scanArtists()
     } catch {
       scanError += "Errors found while scanning. "
@@ -1821,12 +1610,10 @@ func refreshLyrics() {
       scanError += "Error saving tracks. "
     }
 
-    if(selectedType != "")  {
-      m3UDict    = allM3UDict[selectedType]    ?? [:]
-      tracksDict = allTracksDict[selectedType] ?? [:]
-      musicPath  = rootPath + selectedType + "/"
-    }
-    playerSelection.setFormat(newFormat: selectedType)
+    selectedGenre  = ""
+    selectedArtist = ""
+    selectedAlbum  = ""
+    playerSelection.setAll(newGenre: selectedGenre, newArtist: selectedArtist, newAlbum: selectedAlbum, newList: allTracksDict.keys.sorted())
 
     if(!scanError.isEmpty) {
       scanError += "Check log file for details."
@@ -1843,129 +1630,311 @@ func refreshLyrics() {
       // (it's not critical)
     }
 
-    m3UDict      = allM3UDict[selectedType]    ?? [:]
-    tracksDict   = allTracksDict[selectedType] ?? [:]
-    musicPath    = rootPath + selectedType + "/"
+    // TODO: Load database from the appropriate saved files (Need to keep both, I think)
+    // TODO: But also generate as needed (if user switches, perhaps validate folder structure in the from folders most, and bail if it doesn't fit)
+    // m3UDict      = allM3UDict[selectedGenre]    ?? [:]
+    // tracksDict   = allTracksDict[selectedGenre] ?? [:]
+    // musicPath    = rootPath + selectedGenre + "/"
 
-    selectedArtist = ""
-    selectedAlbum  = ""
+    // selectedArtist = ""
+    // selectedAlbum  = ""
 
-    playerSelection.browserScrollPos = -1
+    // playerSelection.browserScrollPos = -1
 
-    let artistList = tracksDict.keys.sorted()
-    playerSelection.setAll(newArtist: "", newAlbum: "", newList: artistList)
-    playerSelection.clearFilter(resetMode: true)
+    // let artistList = tracksDict.keys.sorted()
+    // playerSelection.setAll(newGenre: "", newArtist: "", newAlbum: "", newList: artistList)
+    // playerSelection.clearFilter(resetMode: true)
   }
 
-  func artists(filteredBy: String) -> [String] {
-    return tracksDict.keys.filter({ artist in return artist.localizedStandardContains(filteredBy) }).sorted()
+  // TODO Filtering, move fns to another file or class?
+  // Or just move all the database logic into another class?
+  func filterGenre(byArtist: String) -> [String] {
+    // Check if each genre contains the artist
+    var filteredGenre: [String] = []
+    for genre in allTracksDict.keys {
+      let artistList = allTracksDict[genre]!.keys
+      if(artistList.filter({ artist in return artist.localizedStandardContains(byArtist) }).isEmpty) {
+        continue
+      }
+
+      filteredGenre.append(genre)
+    }
+
+    return filteredGenre.sorted()
   }
 
-  func albums(filteredBy: String) -> [(artist: String, album: String)] {
-    var albums: [(artist: String, album: String)] = []
-    for artist in tracksDict.keys {
-      let matchingAlbums = tracksDict[artist]!.keys.filter({ album in return album.localizedStandardContains(filteredBy) })
-      for album in matchingAlbums {
-        albums.append((artist, album))
+  func filterGenre(byAlbum: String) -> [String] {
+    // Check if each genre contains the album
+    var filteredGenre: [String] = []
+    for genre in allTracksDict.keys {
+      for artist in allTracksDict[genre]!.keys {
+        let albumList = allTracksDict[genre]![artist]!.keys
+        if(albumList.filter({ album in return album.localizedStandardContains(byAlbum) }).isEmpty) {
+          continue
+        }
+
+        filteredGenre.append(genre)
+        break
       }
     }
 
-    return albums.sorted {
-      $0.album < $1.album
-    }
+    return filteredGenre.sorted()
   }
 
-  func tracks(filteredBy: String) -> [(artist: String, album: String, track: String)] {
-    let lowerCasedFilter = filteredBy.lowercased()
-    var tracks: [(artist: String, album: String, track: String)] = []
-    for artist in tracksDict.keys {
-      for album in tracksDict[artist]!.keys {
-        let matchingTracks = tracksDict[artist]![album]!.filter({ track in return track.lowercased().hasPrefix(lowerCasedFilter) })
-        for track in matchingTracks {
-          tracks.append((artist, album, track))
+  func filterGenre(byTrack: String) -> [String] {
+    // Check if each genre contains the track
+    var filteredGenre: [String] = []
+    for genre in allTracksDict.keys {
+      artists:
+      for artist in allTracksDict[genre]!.keys {
+        for album in allTracksDict[genre]![artist]!.keys {
+          let trackList = allTracksDict[genre]![artist]![album]!
+          if(trackList.filter({ track in return track.localizedStandardContains(byTrack) }).isEmpty) {
+            continue
+          }
+
+          filteredGenre.append(genre)
+          break artists
         }
       }
     }
 
-    return tracks.sorted {
-      $0.track < $1.track
+    return filteredGenre.sorted()
+  }
+
+  func filterArtist(byArtist: String) -> [String] {
+    // Check for artists matching the string
+    let artistList = allTracksDict[selectedGenre]!.keys
+    return artistList.filter({ artist in return artist.localizedStandardContains(byArtist) }).sorted()
+  }
+
+  func filterArtist(byAlbum: String) -> [String] {
+    // Check if each artist contains the album
+    var filteredArtist: [String] = []
+    let artistList = allTracksDict[selectedGenre]!.keys
+    for artist in artistList {
+      let albumList = allTracksDict[selectedGenre]![artist]!.keys
+      if(albumList.filter({ album in return album.localizedStandardContains(byAlbum) }).isEmpty) {
+        continue
+      }
+
+      filteredArtist.append(artist)
+    }
+
+    return filteredArtist.sorted()
+  }
+
+  func filterArtist(byTrack: String) -> [String] {
+    // Check if each artist contains the track
+    var filteredArtist: [String] = []
+    for artist in allTracksDict[selectedGenre]!.keys {
+      for album in allTracksDict[selectedGenre]![artist]!.keys {
+        let trackList = allTracksDict[selectedGenre]![artist]![album]!
+        if(trackList.filter({ track in return track.localizedStandardContains(byTrack) }).isEmpty) {
+          continue
+        }
+
+        filteredArtist.append(artist)
+        break
+      }
+    }
+
+    return filteredArtist.sorted()
+  }
+
+  func filterAlbum(byArtist: String) -> [String] {
+    // All or nothing depending on artist and filter
+    if (!selectedArtist.localizedStandardContains(byArtist)) { return [] }
+    return allTracksDict[selectedGenre]![selectedArtist]!.keys.sorted()
+  }
+
+  func filterAlbum(byAlbum: String) -> [String] {
+    // Check for albums matching the string
+    let albumList = allTracksDict[selectedGenre]![selectedArtist]!.keys
+    return albumList.filter({ album in return album.localizedStandardContains(byAlbum) }).sorted()
+  }
+
+  func filterAlbum(byTrack: String) -> [String] {
+    // Check if each album contains the track
+    var filteredAlbum: [String] = []
+    for album in allTracksDict[selectedGenre]![selectedArtist]!.keys {
+      let trackList = allTracksDict[selectedGenre]![selectedArtist]![album]!
+      if(!trackList.filter({ track in return track.localizedStandardContains(byTrack) }).isEmpty) {
+        filteredAlbum.append(album)
+      }
+    }
+
+    return filteredAlbum.sorted()
+  }
+
+
+  func filterTrack(byArtist: String) -> [String] {
+    // All or nothing depending on artist and filter
+    if (!selectedArtist.localizedStandardContains(byArtist)) { return [] }
+    return allTracksDict[selectedGenre]![selectedArtist]![selectedAlbum]!
+  }
+
+  func filterTrack(byAlbum: String) -> [String] {
+    // All or nothing depending on album and filter
+    if (!selectedAlbum.localizedStandardContains(byAlbum)) { return [] }
+    return allTracksDict[selectedGenre]![selectedArtist]![selectedAlbum]!
+  }
+
+  func filterTrack(byTrack: String) -> [String] {
+    let trackList = allTracksDict[selectedGenre]![selectedArtist]![selectedAlbum]!
+    return trackList.filter({ track in return track.localizedStandardContains(byTrack) })
+  }
+
+  func filter(byArtist: String) -> [String] {
+    if(selectedGenre.isEmpty) {
+      return filterGenre(byArtist: byArtist)
+    }
+
+    if(selectedArtist.isEmpty) {
+      return filterArtist(byArtist: byArtist)
+    }
+
+    if(selectedAlbum.isEmpty) {
+      return filterAlbum(byArtist: byArtist)
+    }
+
+    return filterTrack(byArtist: byArtist)
+  }
+
+  func filter(byAlbum: String) -> [String] {
+    if(selectedGenre.isEmpty) {
+      return filterGenre(byAlbum: byAlbum)
+    }
+
+    if(selectedArtist.isEmpty) {
+      return filterArtist(byAlbum: byAlbum)
+    }
+
+    if(selectedAlbum.isEmpty) {
+      return filterAlbum(byAlbum: byAlbum)
+    }
+
+    return filterTrack(byAlbum: byAlbum)
+  }
+
+  func filter(byTrack: String) -> [String]
+  {
+    if(selectedGenre.isEmpty) {
+      return filterGenre(byTrack: byTrack)
+    }
+
+    if(selectedArtist.isEmpty) {
+      return filterArtist(byTrack: byTrack)
+    }
+
+    if(selectedAlbum.isEmpty) {
+      return filterAlbum(byTrack: byTrack)
+    }
+
+    return filterTrack(byTrack: byTrack)
+  }
+
+  func genreList() -> [String] {
+    if(playerSelection.filterString.isEmpty) {
+      return allTracksDict.keys.sorted()
+    } else {
+      switch playerSelection.filterMode {
+      case .Artist:
+        return filter(byArtist: playerSelection.filterString)
+
+      case .Album:
+        return filter(byAlbum: playerSelection.filterString)
+
+      case .Track:
+        return filter(byTrack: playerSelection.filterString)
+      }
+    }
+  }
+
+  func artistList() -> [String] {
+    if(playerSelection.filterString.isEmpty) {
+      return allTracksDict[selectedGenre]!.keys.sorted()
+    } else {
+      switch playerSelection.filterMode {
+      case .Artist:
+        return filter(byArtist: playerSelection.filterString)
+
+      case .Album:
+        return filter(byAlbum: playerSelection.filterString)
+
+      case .Track:
+        return filter(byTrack: playerSelection.filterString)
+      }
+    }
+  }
+
+  func albumList() -> [String] {
+    if(playerSelection.filterString.isEmpty) {
+      return allTracksDict[selectedGenre]![selectedArtist]!.keys.sorted()
+    } else {
+      switch playerSelection.filterMode {
+      case .Artist:
+        return filter(byArtist: playerSelection.filterString)
+
+      case .Album:
+        return filter(byAlbum: playerSelection.filterString)
+
+      case .Track:
+        return filter(byTrack: playerSelection.filterString)
+      }
+    }
+  }
+
+  func trackList() -> [String] {
+    if(playerSelection.filterString.isEmpty) {
+      return allTracksDict[selectedGenre]![selectedArtist]![selectedAlbum]!
+    } else {
+      switch playerSelection.filterMode {
+      case .Artist:
+        return filter(byArtist: playerSelection.filterString)
+
+      case .Album:
+        return filter(byAlbum: playerSelection.filterString)
+
+      case .Track:
+        return filter(byTrack: playerSelection.filterString)
+      }
+
     }
   }
 
   func filterChanged(newFilter: String) {
-    filteredArtist = ""
-    filteredAlbum  = ""
-
-    filteredAlbums.removeAll();
-    filteredTracks.removeAll();
-
     if(newFilter.isEmpty) {
-      if(selectedArtist.isEmpty) {
-        let artistList = tracksDict.keys.sorted()
-        playerSelection.setAll(newArtist: "", newAlbum: "", newList: artistList)
+      if(selectedGenre.isEmpty) {
+        playerSelection.setAll(newGenre: "", newArtist: "", newAlbum: "", newList: allTracksDict.keys.sorted())
+      } else if(selectedArtist.isEmpty) {
+        let artistList = allTracksDict[selectedGenre]!.keys.sorted()
+        playerSelection.setAll(newGenre: selectedGenre, newArtist: "", newAlbum: "", newList: artistList)
       } else if(selectedAlbum.isEmpty) {
-        let albumList = tracksDict[selectedArtist]!.keys.sorted()
-        playerSelection.setAll(newArtist: selectedArtist, newAlbum: "", newList: albumList)
+        let albumList = allTracksDict[selectedGenre]![selectedArtist]!.keys.sorted()
+        playerSelection.setAll(newGenre: selectedGenre, newArtist: selectedArtist, newAlbum: "", newList: albumList)
       } else {
-        let trackList = tracksDict[selectedArtist]![selectedAlbum]!
-        playerSelection.setAll(newArtist: selectedArtist, newAlbum: selectedAlbum, newList: trackList)
+        let trackList = allTracksDict[selectedGenre]![selectedArtist]![selectedAlbum]!
+        playerSelection.setAll(newGenre: selectedGenre, newArtist: selectedArtist, newAlbum: selectedAlbum, newList: trackList)
       }
 
       return
     }
 
     if(playerSelection.filterMode == .Artist) {
-      let artistList = artists(filteredBy: playerSelection.filterString)
-      playerSelection.setAll(newArtist: filteredArtist, newAlbum: filteredAlbum, newList: artistList)
+      let filteredList = filter(byArtist: newFilter)
+      playerSelection.setList(newList: filteredList, keepCurrent: true)
     } else if(playerSelection.filterMode == .Album) {
-      filteredArtist = "from filter"
-      filteredAlbums = albums(filteredBy: playerSelection.filterString)
-
-      var albumList: [String] = []
-      for artistAndAlbum in filteredAlbums {
-        albumList.append(artistAndAlbum.album)
-      }
-
-      playerSelection.setAll(newArtist: filteredArtist, newAlbum: filteredAlbum, newList: albumList)
-    } else {
-      filteredArtist = "from filter"
-      filteredAlbum  = "from filter"
-      filteredTracks = tracks(filteredBy: playerSelection.filterString)
-
-      var trackList: [String] = []
-      for artistAlbumAndTrack in filteredTracks {
-        trackList.append(artistAlbumAndTrack.track)
-      }
-
-      playerSelection.setAll(newArtist: filteredArtist, newAlbum: filteredAlbum, newList: trackList)
+      let filteredList = filter(byAlbum: newFilter)
+      playerSelection.setList(newList: filteredList, keepCurrent: true)
+    } else { // track
+      let filteredList = filter(byTrack: newFilter)
+      playerSelection.setList(newList: filteredList, keepCurrent: true)
     }
   }
 
   func browserScrollPosChanged(newScrollPos: Int) {
-    if(playerSelection.filterString.isEmpty) { return }
-    if(playerSelection.filterMode == .Artist) { return }
-
-    if((playerSelection.filterMode == .Album) && filteredAlbum.isEmpty) {
-      if(newScrollPos >= 0) {
-        let album = filteredAlbums[playerSelection.browserScrollPos]
-        filteredArtist = "from filter (\(album.artist))"
-      } else {
-        filteredArtist = "from filter"
-      }
-
-      playerSelection.setArtistAndAlbum(newArtist: filteredArtist, newAlbum: filteredAlbum)
-    } else if(playerSelection.filterMode == .Track) {
-      if(newScrollPos >= 0) {
-        let track = filteredTracks[playerSelection.browserScrollPos]
-        filteredArtist = "from filter (\(track.artist))"
-        filteredAlbum  = "from filter (\(track.album))"
-      } else {
-        filteredArtist = "from filter"
-        filteredAlbum  = "from filter"
-      }
-
-      playerSelection.setArtistAndAlbum(newArtist: filteredArtist, newAlbum: filteredAlbum)
-    }
+    // Nothing to do currently
   }
 
   func trackPosChanged(newTrackPos: Double) {
@@ -2136,68 +2105,31 @@ func refreshLyrics() {
   }
 
   private func setBrowserInfo(_ itemIndex: Int) {
+    let genre = selectedGenre
     let artist, album: String
-    var m3U: String? = nil
+
+    var m3U: String?   = nil
     var trackURL: URL? = nil
-    if(playerSelection.filterString.isEmpty) {
-      artist = selectedArtist
-      album  = selectedAlbum
-      if(!artist.isEmpty && album.isEmpty) {
-        let itemAlbum = playerSelection.browserItems[itemIndex]
-        m3U = m3UDict[artist]![itemAlbum]!
-      }
 
-      if(!artist.isEmpty && !album.isEmpty) {
-        let track = playerSelection.browserItems[itemIndex]
-
-        let baseURL   = URL(fileURLWithPath: musicPath + artist + "/" + album)
-        trackURL      = baseURL.appendingFile(file: track)
-      }
+    // TODO: Um, did the filter modes do anything!?
+    // Just check it all works / makes sense!
+    artist = selectedArtist
+    album  = selectedAlbum
+    if(!artist.isEmpty && album.isEmpty) {
+      let itemAlbum = playerSelection.browserItems[itemIndex]
+      m3U = allM3UDict[genre]![artist]![itemAlbum]!
     }
-    else {
-      switch(playerSelection.filterMode) {
-      case .Artist:
-        artist = filteredArtist
-        album  = filteredAlbum
-        if(!artist.isEmpty && album.isEmpty) {
-          let itemAlbum = playerSelection.browserItems[itemIndex]
-          m3U = m3UDict[artist]![itemAlbum]!
-        }
 
-        if(!artist.isEmpty && !album.isEmpty) {
-          let itemTrack = playerSelection.browserItems[itemIndex]
-          let baseURL   = URL(fileURLWithPath: musicPath + "/" + artist + "/" + album)
-          trackURL      = baseURL.appendingFile(file: itemTrack)
-        }
+    if(!artist.isEmpty && !album.isEmpty) {
+      let track     = playerSelection.browserItems[itemIndex]
+      let baseURL   = URL(fileURLWithPath: rootPath + genre + "/" + artist + "/" + album)
 
-      case .Album:
-        if(filteredAlbum.isEmpty) {
-          album = ""
-
-          let itemAlbum: String
-          (artist, itemAlbum) = filteredAlbums[itemIndex]
-          m3U = m3UDict[artist]![itemAlbum]!
-        } else {
-          artist = String(filteredArtist.dropFirst(13).dropLast())
-          album  = filteredAlbum
-
-          let itemTrack = playerSelection.browserItems[itemIndex]
-          let baseURL   = URL(fileURLWithPath: musicPath + "/" + artist + "/" + album)
-          trackURL      = baseURL.appendingFile(file: itemTrack)
-        }
-
-      case .Track:
-        let track: String
-        (artist, album, track) = filteredTracks[itemIndex]
-
-        let baseURL   = URL(fileURLWithPath: musicPath + "/" + artist + "/" + album)
-        trackURL      = baseURL.appendingFile(file: track)
-      }
+      trackURL = baseURL.appendingFile(file: track)
     }
 
     var trackAccess = false
     if(trackURL != nil) { trackAccess = bmURL.startAccessingSecurityScopedResource() }
-    playerSelection.setBrowserItemInfo(itemIndex: itemIndex, artist: artist, album: album, m3U: m3U, trackURL: trackURL)
+    playerSelection.setBrowserItemInfo(itemIndex: itemIndex, genre: genre, artist: artist, album: album, m3U: m3U, trackURL: trackURL)
     if(trackAccess) { bmURL.stopAccessingSecurityScopedResource() }
   }
 
@@ -2357,12 +2289,14 @@ func refreshLyrics() {
 
     var ouputStr = ""
     if let notesToWrite {
-      let noteLines = notesToWrite.split(whereSeparator: \.isNewline)
+      let noteLines = notesToWrite.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+      var endTerminated = true
       for noteLine in noteLines {
-        ouputStr.append("# " + noteLine + "\n")
+        endTerminated = false
+        if(noteLine.isEmpty) { endTerminated = true; ouputStr.append("#\n") } else { ouputStr.append("# " + noteLine + "\n") }
       }
 
-      ouputStr.append("#\n")
+      if(!endTerminated) { ouputStr.append("#\n") }
     }
 
     for lyric in lyricsToWrite {

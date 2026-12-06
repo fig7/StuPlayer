@@ -20,42 +20,60 @@ struct ToolsView : View {
   @State private var loopEndHover   = false
 
   var body : some View {
-    VStack(alignment: .leading, spacing: 20.0) {
+    VStack(alignment: .leading, spacing: 15.0) {
       HStack {
-        Toggle("Set playback rate", isOn: $playerSelection.adjustRate).toggleStyle(.checkbox).frame(width: 140, alignment: .leading)
+        // TODO Hacked colors, fix if poss.
+        let isFocused = (focusState == .ToolsView)
+        let strokeCol: Color   = isFocused ? Color(red: 0.227, green: 0.412, blue: 0.573) : .gray
+        let strokeOpa: CGFloat = isFocused ? 1.0 : 0.1
+        let strokeWth: CGFloat = isFocused ? 4 : 1
 
-        Spacer().frame(width: 20)
+        Toggle("Set playback rate", isOn: $playerSelection.adjustRate).toggleStyle(.checkbox)
+          .frame(width: 140, alignment: .leading)
 
-        Slider(value: $playerSelection.trackRate, in: 0.5...2.0).frame(width:150, alignment:.leading).focused($focusState, equals: .ToolsView)
+        Slider(value: $playerSelection.trackRate, in: 0.5...2.0)
+          .frame(width:170, alignment:.leading)
+          .focusable(trackPlaying())
+          .focused($focusState, equals: .ToolsView)
+          .focusEffectDisabled()
+          .padding(.vertical, 6).padding(.horizontal, 9)
+          .overlay(RoundedRectangle(cornerRadius: 7).stroke(strokeCol, lineWidth: strokeWth).opacity(strokeOpa))
 
-        Spacer().frame(width: 15)
-
-        Text("\(playerSelection.trackRate, specifier: "%.2f")").monospacedDigit().frame(width: 42, alignment: .trailing).padding(.horizontal, 6)
+        Text("\(playerSelection.trackRate, specifier: "%.2f")").monospacedDigit()
+          .frame(width: 42, alignment: .trailing).padding(.horizontal, 6)
       }
 
-      HStack {
-        Toggle("Loop for Luke™", isOn: $playerSelection.loopTrack).toggleStyle(.checkbox).frame(width: 140, alignment: .leading)
+      HStack(spacing: 20) {
+        Toggle("Loop for Luke™", isOn: $playerSelection.loopTrack).toggleStyle(.checkbox)
+          .frame(width: 125, alignment: .leading)
           .disabled(playerSelection.loopTrackDisabled)
 
-        Spacer().frame(width: 20)
+        Button(action: model.setLoopStart) { Text("Loop start:")
+          .frame(width: 75).padding(.horizontal, 10).padding(.vertical, 2) }
+          .disabled(playerSelection.loopStartDisabled || !trackPlaying())
 
-        Button(action: model.setLoopStart) { Text("Loop start:").frame(width: 80).padding(.horizontal, 10).padding(.vertical, 2) }
-          .disabled(playerSelection.loopStartDisabled)
-
-        Text("\(playerSelection.loopStart)").monospacedDigit().frame(width: 75, alignment: .trailing).padding(.horizontal, 6)
+        Text("\(playerSelection.loopStart)").monospacedDigit()
+          .frame(width: 108, alignment: .trailing)
           .onHover { hovering in
             loopStartHover = hovering
           }
           .onTapGesture {
             if(!playerSelection.loopTrackDisabled) { model.seekToLoopStart() }
           }
+      }
 
-        Spacer().frame(width: 30)
+      HStack(spacing: 20) {
+        Toggle("Loop for Luke™", isOn: $playerSelection.loopTrack).toggleStyle(.checkbox)
+          .frame(width: 125, alignment: .leading)
+          .disabled(playerSelection.loopTrackDisabled).hidden()
 
-        Button(action: model.setLoopEnd) { Text("Loop end:").frame(width: 80).padding(.horizontal, 10).padding(.vertical, 2) }
-          .disabled(playerSelection.loopEndDisabled)
+        Button(action: model.setLoopEnd) {
+          Text("Loop end:").frame(width: 75).padding(.horizontal, 10).padding(.vertical, 2)
+        }
+          .disabled(playerSelection.loopEndDisabled || !trackPlaying())
 
-        Text("\(playerSelection.loopEnd)").monospacedDigit().frame(width: 75, alignment: .trailing).padding(.horizontal, 6)
+        Text("\(playerSelection.loopEnd)").monospacedDigit()
+          .frame(width: 108, alignment: .trailing)
           .onHover { hovering in
             loopEndHover = hovering
           }
@@ -67,10 +85,13 @@ struct ToolsView : View {
     }
   }
 
+  // TODO: Have a StuPlayerView base class with model and player selection and functions
+  func trackPlaying() -> Bool { return (playerSelection.playPosition > 0) }
+
   func handleKeyEvents() {
     NSEvent.addLocalMonitorForEvents(matching: .keyDown) { aEvent -> NSEvent? in
       if(focusState != .ToolsView) { return aEvent }
-      if(lyricsEdit) { return aEvent}
+      if(lyricsEdit) { return aEvent }
 
       let keyCode = Int(aEvent.keyCode)
       switch(keyCode) {
