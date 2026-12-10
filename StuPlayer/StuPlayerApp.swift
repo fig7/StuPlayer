@@ -249,6 +249,11 @@ struct StuPlayerApp : App {
     let playerSelection = PlayerSelection()
     let playerAlert     = PlayerAlert()
     playerDataModel = PlayerDataModel(playerSelection: playerSelection, playerAlert: playerAlert)
+
+    let initOK = playerDataModel.loadSettings()
+    if(initOK) {
+      playerDataModel.finishInit(settingsEditor: settingsEditor)
+    }
   }
 
   var body: some Scene {

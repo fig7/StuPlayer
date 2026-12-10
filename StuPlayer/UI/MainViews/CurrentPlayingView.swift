@@ -66,7 +66,9 @@ struct CurrentPlayingView : View {
 
           Spacer().frame(width: 5)
 
-          Text(playerSelection.trackCountdown ? playerSelection.trackLeftStr : playerSelection.trackPosStr).monospacedDigit().frame(width: 42, alignment: .trailing)
+          Text((playerSelection.trackCountdown == .Elapsed)
+               ? playerSelection.trackLeftStr : playerSelection.trackPosStr)
+            .monospacedDigit().frame(width: 42, alignment: .trailing)
             .onTapGesture { model.toggleTrackCountdown() }
             .onHover(perform: { hovering in
               if(hovering) {

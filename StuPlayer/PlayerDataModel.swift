@@ -34,13 +34,12 @@ enum TrackError:   Error { case ReadingTypesFailed, ReadingArtistsFailed, Readin
 
 // Local storage paths
 let rootBookmark   = "RootBM.dat"
-let rootFormatFile = "RootFormat.dat"
 
 let m3UFile   = "Playlists.dat"
 let trackFile = "Tracks.dat"
 
-let trackCountdownFile = "Countdown.dat"
 let dismissedViewsFile = "DismissedViews.dat"
+let settingsFile       = "Settings.dat"
 
 // Loop constants
 let loopMin = 1.0
@@ -51,6 +50,26 @@ let loopEndBuffer = 0.5
 // so it's probably best not to add them to the model
 let player        = AudioPlayer()
 let timePitchUnit = AVAudioUnitTimePitch()
+
+enum CountDownMode { case Elapsed, Remaining }
+
+struct DismissedViews
+{
+  var plView = false
+  var lView  = false
+  var tView  = false
+}
+
+struct PlayerSettings
+{
+  var filterMode   = FilterMode.Artist
+  var filterString = ""
+
+  var orderTracks  = OrderMode.M3U
+  var repeatTracks = RepeatMode.None
+
+  var trackRate = 1.0
+}
 
 @MainActor class PlayerDataModel : NSObject, AudioPlayer.Delegate, PlayerSelection.Delegate {
   var playerSelection: PlayerSelection
@@ -68,6 +87,9 @@ let timePitchUnit = AVAudioUnitTimePitch()
 
   var allM3UDict: AllM3UDict       = [:]
   var allTracksDict: AllTracksDict = [:]
+
+  var dismissedViews = DismissedViews()
+  var trackCountdown = CountDownMode.Elapsed
 
   var selectedFormat   = ""
   var selectedGenre    = ""
@@ -93,6 +115,9 @@ let timePitchUnit = AVAudioUnitTimePitch()
   var playbackTimer: Timer?
   var delayTask: Task<Void, Never>?
 
+  var playerSettings = PlayerSettings()
+  var initOK = false
+
   init(playerSelection: PlayerSelection, playerAlert: PlayerAlert) {
     self.playerSelection = playerSelection
     self.playerAlert     = playerAlert
@@ -101,7 +126,8 @@ let timePitchUnit = AVAudioUnitTimePitch()
     if let bmData = self.bmData {
       do {
         var isStale = false
-        self.bmURL = try URL(resolvingBookmarkData: bmData, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &isStale)
+        self.bmURL = try URL(resolvingBookmarkData: bmData, options: .withSecurityScope,
+                             relativeTo: nil, bookmarkDataIsStale: &isStale)
 
         if(isStale) {
           self.bmData = try PlayerDataModel.refreshBookmarkData(bmURL: self.bmURL)
@@ -124,14 +150,10 @@ let timePitchUnit = AVAudioUnitTimePitch()
     }
 
     do {
-      try self.selectedFormat = PlayerDataModel.getFormat(formatFile: rootFormatFile)
+      dismissedViews = try PlayerDataModel.getDismissedViews(dismissedFile: dismissedViewsFile)
     } catch {
-      logManager.append(logCat: .LogInitError,   logMessage: "Error reading types")
-      logManager.append(logCat: .LogThrownError, logMessage: "Types error: " + error.localizedDescription)
-      playerAlert.triggerAlert(alertMessage: "Error loading types. Check log file for details.")
-
-      super.init()
-      return
+      logManager.append(logCat: .LogInitError, logMessage: "Error reading dismissed views:")
+      logManager.append(logCat: .LogInitError, logMessage: "\(error.localizedDescription)")
     }
 
     do {
@@ -162,41 +184,45 @@ let timePitchUnit = AVAudioUnitTimePitch()
       return
     }
 
-    let trackCountdown: Bool
-    do {
-      trackCountdown = try PlayerDataModel.getTrackCountdown(countdownFile: trackCountdownFile)
-    } catch {
-      trackCountdown = false
-      logManager.append(logCat: .LogInitError, logMessage: "Error reading track countdown:")
-      logManager.append(logCat: .LogInitError, logMessage: "\(error.localizedDescription)")
-    }
-
-    let plViewDismissed: Bool
-    let lViewDismissed: Bool
-    let tViewDismissed: Bool
-    do {
-      (plViewDismissed, lViewDismissed, tViewDismissed) = try PlayerDataModel.getDismissedViews(dismissedFile: dismissedViewsFile)
-    } catch {
-      plViewDismissed = false
-      lViewDismissed  = false
-      tViewDismissed  = false
-      logManager.append(logCat: .LogInitError, logMessage: "Error reading dismissed views:")
-      logManager.append(logCat: .LogInitError, logMessage: "\(error.localizedDescription)")
-    }
-
     // NSObject
     super.init()
+    initOK = true
+  }
 
+  func loadSettings() -> Bool {
+    if(!initOK) { return false }
+
+    do {
+      try PlayerDataModel.getSettings(settingsFile: settingsFile)
+    } catch {
+      logManager.append(logCat: .LogInitError, logMessage: "Error reading settings file:")
+      logManager.append(logCat: .LogInitError, logMessage: "\(error.localizedDescription)")
+    }
+
+    return true
+  }
+
+  func finishInit(settingsEditor: SettingsEditor) {
     Task { @MainActor in
       player.delegate = self
 
       playerSelection.setDelegate(delegate: self)
       playerSelection.setRootPath(newRootPath: rootPath)
       playerSelection.setFormat(newFormat: selectedFormat)
-      playerSelection.setAll(newGenre: selectedGenre, newArtist: selectedArtist, newAlbum: selectedAlbum, newList: allTracksDict.keys.sorted())
+      playerSelection.setAll(newGenre: selectedGenre, newArtist: selectedArtist,
+                             newAlbum: selectedAlbum, newList: allTracksDict.keys.sorted())
 
+      playerSelection.dismissedViews = dismissedViews
       playerSelection.trackCountdown = trackCountdown
-      playerSelection.dismissedViews = (plViewDismissed, lViewDismissed, tViewDismissed)
+
+      playerSelection.filterMode   = playerSettings.filterMode
+      playerSelection.filterString = playerSettings.filterString
+
+      playerSelection.orderTracks  = playerSettings.orderTracks
+      playerSelection.repeatTracks = playerSettings.repeatTracks
+
+      playerSelection.trackRate  = playerSettings.trackRate
+      playerSelection.adjustRate = false
 
       timePitchUnit.auAudioUnit.shouldBypassEffect = true
       player.modifyProcessingGraph { engine in
@@ -427,7 +453,7 @@ let timePitchUnit = AVAudioUnitTimePitch()
   }
 
   func handleNextTrack() {
-    let repeatingTrack = (playerSelection.repeatTracks == RepeatState.Track)
+    let repeatingTrack = (playerSelection.repeatTracks == RepeatMode.Track)
     if(!nowPlaying || !repeatingTrack) {
       if(!nowPlaying) {
         logManager.append(logCat: .LogInfo, logMessage: "Now playing: true")
@@ -519,8 +545,8 @@ let timePitchUnit = AVAudioUnitTimePitch()
       case .EndOfAudio:
         playPosition = 0
 
-        if(playerSelection.repeatTracks == RepeatState.All) {
-          playlistManager.reset(shuffleTracks: playerSelection.shuffleTracks)
+        if(playerSelection.repeatTracks == RepeatMode.All) {
+          playlistManager.reset(shuffleTracks: playerSelection.orderTracks == OrderMode.Random)
           let firstTrack = playlistManager.peekNextTrack()
 
           let trackURL   = firstTrack!.trackURL
@@ -912,7 +938,7 @@ let timePitchUnit = AVAudioUnitTimePitch()
 
 
   func configurePlayback(playlists: Playlists, trackNum: Int) {
-    let shuffleTracks = playerSelection.shuffleTracks
+    let shuffleTracks = (playerSelection.orderTracks == OrderMode.Random)
     playlistManager.setMusicPath(musicPath: rootPath)
     playlistManager.generatePlaylist(playlists: playlists, trackNum: trackNum, shuffleTracks: shuffleTracks)
 
@@ -951,7 +977,8 @@ let timePitchUnit = AVAudioUnitTimePitch()
     }
 
     // Update playing tracks and clear search
-    let trackList = (playerSelection.shuffleTracks) ? playlistManager.shuffleList.map { $0.track } : playlistManager.trackList
+    let shuffleTracks = (playerSelection.orderTracks == .Random)
+    let trackList = shuffleTracks ? playlistManager.shuffleList.map { $0.track } : playlistManager.trackList
     playerSelection.playingTracks = trackList.map { PlayingItem(name: $0.trackURL.lastPathComponent, searched: false) }
 
     playerSelection.clearSearch()
@@ -1132,7 +1159,10 @@ let timePitchUnit = AVAudioUnitTimePitch()
   }
 
   func toggleShuffle() {
-    logManager.append(logCat: .LogInfo, logMessage: "ToggleShuffle: Shuffle is \(playerSelection.shuffleTracks) -> \(playerSelection.peekShuffle())")
+    let shuffleTracks = (playerSelection.orderTracks == .Random)
+    logManager.append(logCat: .LogInfo,
+                      logMessage: "ToggleShuffle: Shuffle is \(shuffleTracks) -> \(playerSelection.peekShuffle())")
+
     playerSelection.toggleShuffle()
 
     // Nothing more to do if we are not playing
@@ -1146,7 +1176,7 @@ let timePitchUnit = AVAudioUnitTimePitch()
     refreshPlayingTracks()
 
     // Inform the playlist manager
-    playPosition = playlistManager.shuffleChanged(shuffleTracks: playerSelection.shuffleTracks)
+    playPosition = playlistManager.shuffleChanged(shuffleTracks: shuffleTracks)
     playerSelection.setPlayingPosition(playPosition: playPosition, playTotal: playlistManager.trackCount)
     playerSelection.setPlayingInfo()
 
@@ -1157,7 +1187,7 @@ let timePitchUnit = AVAudioUnitTimePitch()
     }
 
     // Toggling shuffle when repeating the current track has no further effects
-    if(playerSelection.repeatTracks == RepeatState.Track) {
+    if(playerSelection.repeatTracks == RepeatMode.Track) {
       return
     }
 
@@ -1187,7 +1217,7 @@ let timePitchUnit = AVAudioUnitTimePitch()
     // Toggling from repeat track to all clears the queue and queues the next track
     logManager.append(logCat: .LogInfo, logMessage: "ToggleRepeat: Repeat is \(playerSelection.repeatTracks) -> \(playerSelection.peekRepeat())")
 
-    let repeatAll = (playerSelection.repeatTracks == RepeatState.All)
+    let repeatAll = (playerSelection.repeatTracks == RepeatMode.All)
     playerSelection.toggleRepeatTracks()
 
     // If we are not playing or repeating all, there is nothing more to do
@@ -1196,7 +1226,7 @@ let timePitchUnit = AVAudioUnitTimePitch()
     player.clearQueue()
     logManager.append(logCat: .LogInfo, logMessage: "Queue cleared")
 
-    let repeatingTrack = (playerSelection.repeatTracks == RepeatState.Track)
+    let repeatingTrack = (playerSelection.repeatTracks == RepeatMode.Track)
     let nextTrack = (repeatingTrack) ? currentTrack : playlistManager.peekNextTrack()
     if(nextTrack != nil) {
       let trackURL  = nextTrack!.trackURL
@@ -1297,20 +1327,21 @@ func refreshLyrics() {
     return try PropertyListDecoder().decode(AllTracksDict.self, from: trackData)
   }
 
-  static func getDismissedViews(dismissedFile: String) throws -> (Bool, Bool, Bool) {
+  static func getDismissedViews(dismissedFile: String) throws -> DismissedViews {
     let dismissedData = try NSData(contentsOfFile: dismissedFile) as Data
     let dismissedStr  = String(decoding: dismissedData, as: UTF8.self)
     let dismissed = dismissedStr.split(separator: ",")
     if((dismissed.count != 2) && (dismissed.count != 3)) { throw StorageError.ReadingDismissedFailed }
 
-    return (dismissed.count == 3) ? ((dismissed[0] == "TRUE"), (dismissed[1] == "TRUE"), (dismissed[2] == "TRUE"))
-                                  : ((dismissed[0] == "TRUE"), (dismissed[1] == "TRUE"), false)
-  }
+    var dismissedViews = DismissedViews()
+    dismissedViews.plView = (dismissed[0] == "TRUE")
+    dismissedViews.lView  = (dismissed[1] == "TRUE")
 
-  static func getTrackCountdown(countdownFile: String) throws -> Bool {
-    let countdownData = try NSData(contentsOfFile: countdownFile) as Data
-    let countdownStr  = String(decoding: countdownData, as: UTF8.self)
-    return (countdownStr == "TRUE")
+    if(dismissed.count == 3) {
+      dismissedViews.tView = (dismissed[2] == "TRUE")
+    }
+
+    return dismissedViews
   }
 
   static func getFormat(formatFile: String) throws -> String {
@@ -1319,6 +1350,17 @@ func refreshLyrics() {
 
     let formatStr = String(decoding: formatData, as: UTF8.self)
     return formatStr
+  }
+
+  static func getTrackCountdown(countdownFile: String) throws -> CountDownMode {
+    let countdownData = try NSData(contentsOfFile: countdownFile) as Data
+    let countdownStr  = String(decoding: countdownData, as: UTF8.self)
+    return (countdownStr == "TRUE") ? CountDownMode.Remaining : CountDownMode.Elapsed
+  }
+
+  static func getSettings(settingsFile: String) throws {
+    let settingsData = try NSData(contentsOfFile: settingsFile) as Data
+    decodeJSON => PlayerSettings
   }
 
   static func getBookmarkData() -> Data? {
@@ -1479,10 +1521,6 @@ func refreshLyrics() {
     return (m3Us, tracks)
   }
 
-  private func saveFormat() throws {
-    try selectedFormat.write(toFile: rootFormatFile, atomically: true, encoding: .utf8)
-  }
-
   private func scanGenres() throws {
     do {
       logManager.append(logCat: .LogInfo, logMessage: "Scanning for genres in \(rootPath)")
@@ -1622,13 +1660,7 @@ func refreshLyrics() {
   }
 
   func formatChanged(newFormat: String) {
-    do {
-      selectedFormat = newFormat
-      try saveFormat()
-    } catch {
-      // Ignore error
-      // (it's not critical)
-    }
+    selectedFormat = newFormat
 
     // TODO: Load database from the appropriate saved files (Need to keep both, I think)
     // TODO: But also generate as needed (if user switches, perhaps validate folder structure in the from folders most, and bail if it doesn't fit)
@@ -1953,7 +1985,8 @@ func refreshLyrics() {
   }
 
   func refreshPlayingTracks() {
-    let newTrackList   = (playerSelection.shuffleTracks) ? playlistManager.shuffleList.map { $0.track } : playlistManager.trackList
+    let shuffleTracks = (playerSelection.orderTracks == .Random)
+    let newTrackList  = shuffleTracks ? playlistManager.shuffleList.map { $0.track } : playlistManager.trackList
     let searchedTracks = playerSelection.playingTracks.filter({ $0.searched })
     playerSelection.playingTracks = newTrackList.map {
       let trackName     = $0.trackURL.lastPathComponent
@@ -2214,10 +2247,11 @@ func refreshLyrics() {
   }
 
   func toggleTrackCountdown() {
-    playerSelection.trackCountdown.toggle()
+    playerSelection.trackCountdown = (playerSelection.trackCountdown == .Elapsed) ? .Remaining : .Elapsed
 
-    let trackCountdown = playerSelection.trackCountdown ? "TRUE" : "FALSE"
-    try? trackCountdown.write(toFile: trackCountdownFile, atomically: true, encoding: .utf8)
+    // TODO: Lose automatic saving. Replace with default settings
+    // let trackCountdown = playerSelection.trackCountdown ? "TRUE" : "FALSE"
+    // try? trackCountdown.write(toFile: trackCountdownFile, atomically: true, encoding: .utf8)
   }
 
   func saveDismissedViews() {

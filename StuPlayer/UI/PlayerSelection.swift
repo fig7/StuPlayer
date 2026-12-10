@@ -8,10 +8,6 @@
 import Foundation
 import SFBAudioEngine
 
-enum RepeatState { case None, Track, All }
-enum FilterMode  { case Artist, Album, Track }
-enum LyricsMode  { case Navigate, Update }
-
 struct PlayingItem {
   let name: String
   var searched: Bool
@@ -59,8 +55,8 @@ struct LyricsItem {
   @Published var trackNum  = 0
   @Published var numTracks = 0
 
-  @Published var repeatTracks   = RepeatState.None
-  @Published var shuffleTracks  = false
+  @Published var repeatTracks = RepeatMode.None
+  @Published var orderTracks  = OrderMode.M3U
 
   @Published var browserItems: [String] = [] { didSet { browserPopover = -1 } }
   @Published var playbackState: AudioPlayer.PlaybackState = .stopped
@@ -83,7 +79,7 @@ struct LyricsItem {
   @Published var trackLeftStr = "0:00" // Hours, minutes and seconds
   @Published var sliderPosStr = "0:00" // Hours, minutes and seconds
 
-  @Published var trackCountdown = false  // Time ticks up or down
+  @Published var trackCountdown = CountDownMode.Elapsed
   @Published var seekEnabled    = false  // Enable and disable the slider
   var totalTime = -1.0
 
@@ -182,7 +178,7 @@ struct LyricsItem {
   @Published var lyricsInfo    = (artist: "", album: "", track: "")
   @Published var countdownInfo = ""
 
-  @Published var dismissedViews = (plView: false, lView: false, tView: false)
+  @Published var dismissedViews = DismissedViews()
 
   @Published var adjustRate = false {
     didSet {
@@ -427,14 +423,14 @@ struct LyricsItem {
   }
 
   func peekShuffle() -> Bool {
-    return !shuffleTracks
+    return (orderTracks == OrderMode.Random)
   }
 
   func toggleShuffle() {
-    shuffleTracks = !shuffleTracks
+    orderTracks = (orderTracks == OrderMode.M3U) ? OrderMode.Random : OrderMode.M3U
   }
 
-  func peekRepeat() -> RepeatState {
+  func peekRepeat() -> RepeatMode {
     switch(repeatTracks) {
     case .None:
       return .Track

@@ -14,10 +14,10 @@ struct PlayerControlView : View {
   var body: some View {
     HStack {
       Button(action: model.toggleShuffle) {
-        switch(playerSelection.shuffleTracks) {
-        case false:
+        switch(playerSelection.orderTracks) {
+        case .M3U:
           Text("Order: from m3u").frame(width: 110).padding(.horizontal, 10).padding(.vertical, 2)
-        case true:
+        case .Random:
           Text("Order: random").frame(width: 110).padding(.horizontal, 10).padding(.vertical, 2)
         }
       }
@@ -26,13 +26,13 @@ struct PlayerControlView : View {
       
       Button(action: model.toggleRepeat) {
         switch(playerSelection.repeatTracks) {
-        case RepeatState.None:
+        case RepeatMode.None:
           Text("Repeat: none").frame(width: 90).padding(.horizontal, 10).padding(.vertical, 2)
           
-        case RepeatState.Track:
+        case RepeatMode.Track:
           Text("Repeat: track").frame(width: 90).padding(.horizontal, 10).padding(.vertical, 2)
           
-        case RepeatState.All:
+        case RepeatMode.All:
           Text("Repeat: all").frame(width: 90).padding(.horizontal, 10).padding(.vertical, 2)
         }
       }
@@ -41,7 +41,9 @@ struct PlayerControlView : View {
 
       Button(action: model.reshuffleAll) {
         Text("Reshuffle").frame(width: 80).padding(.horizontal, 10).padding(.vertical, 2)
-      }.disabled((playerSelection.playbackState == .stopped) || !playerSelection.shuffleTracks)
+      }.disabled(!trackPlaying() || (playerSelection.orderTracks == .M3U))
     }
   }
+
+  func trackPlaying() -> Bool { return (playerSelection.playPosition > 0) }
 }

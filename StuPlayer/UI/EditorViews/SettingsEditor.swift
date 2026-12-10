@@ -10,11 +10,20 @@ import Foundation
 class SettingsEditor : ObservableObject {
   @Published var settingsEdit = false
 
-  @Published var lyricsTrack: URL? = nil
-  @Published var lyricsContent = ""
-  @Published var lyricsText    = ""
+  @Published var dataFrom = DataFrom.Folders
 
-  func editSettings() {
+  @Published var filterMode = FilterMode.Artist
+  @Published var filterString = ""
+
+  @Published var orderTracks = OrderMode.M3U
+  @Published var repeatTracks  = RepeatMode.None
+
+  @Published var lyricsMode = LyricsMode.Navigate
+
+  @Published var countdownMode = CountDownMode.Elapsed
+  @Published var trackRate = 1.0
+
+  func editSettings(_ settingsData: SettingsData) {
     /* guard let trackURL else { return }
 
     let splURL = trackURL.deletingPathExtension().appendingPathExtension("spl")
